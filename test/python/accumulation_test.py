@@ -29,6 +29,9 @@ import provizio_test_domain
 # corrupts the tests. Loopback confinement cannot exclude a publisher on the same board, so a per-process domain is
 # needed to give each test its own discovery space (it also isolates against any concurrent run on another host).
 # Which domains are eligible, and why not just 1..200, is in provizio_test_domain.py.
+# Every participant of this file is on TEST_DOMAIN, the fake-clock accumulators' too: they are fed
+# by direct calls, but subscribe to the standard topics, which resident software on domain 0
+# publishes.
 TEST_DOMAIN = provizio_test_domain.random_test_domain()
 
 
@@ -2182,6 +2185,7 @@ def test_kalman_localization_predicts_at_pointcloud_receive_time():
             point_filter=None,
             kalman_localization=kalman,
             time_source=lambda: clock["t"],
+            dds_domain_participant=provizio_dds.make_domain_participant(TEST_DOMAIN),
         )
         t = 0.0
         for _ in range(20):  # ego x = 10*t, constant 10 m/s; rate converges after warm-up
@@ -2246,6 +2250,7 @@ def test_kalman_localization_get_points_ego_relative_uses_predicted_query_pose()
             point_filter=None,
             kalman_localization=kalman,
             time_source=lambda: clock["t"],
+            dds_domain_participant=provizio_dds.make_domain_participant(TEST_DOMAIN),
         )
         t = 0.0
         for _ in range(n_fixes):
@@ -2347,6 +2352,7 @@ def test_timesync_buffers_until_covering_localization():
         kalman_localization=True,
         timesync_max_delay_seconds=1.0,   # long timeout so it never fires during this test
         time_source=lambda: clock["t"],
+        dds_domain_participant=provizio_dds.make_domain_participant(TEST_DOMAIN),
     )
 
     H_last, last_fix_x = _feed_odometry_warm_up(acc, clock, n_fixes=n_fixes, v=v,
@@ -2422,6 +2428,7 @@ def test_timesync_timeout_releases_with_extrapolation():
         kalman_localization=True,
         timesync_max_delay_seconds=max_delay,
         time_source=lambda: clock["t"],
+        dds_domain_participant=provizio_dds.make_domain_participant(TEST_DOMAIN),
     )
 
     H_last, last_fix_x = _feed_odometry_warm_up(acc, clock, n_fixes=n_fixes, v=v,
@@ -2494,6 +2501,7 @@ def test_timesync_off_accumulates_immediately():
         kalman_localization=True,
         timesync_max_delay_seconds=0.0,
         time_source=lambda: clock["t"],
+        dds_domain_participant=provizio_dds.make_domain_participant(TEST_DOMAIN),
     )
 
     H_last, _ = _feed_odometry_warm_up(acc, clock, n_fixes=n_fixes, v=v,
@@ -2551,6 +2559,7 @@ def test_timesync_on_point_cloud_callback_fires_at_release():
         kalman_localization=True,
         timesync_max_delay_seconds=0.3,   # short but won't expire during the test
         time_source=lambda: clock["t"],
+        dds_domain_participant=provizio_dds.make_domain_participant(TEST_DOMAIN),
         on_point_cloud=on_point_cloud,
     )
 
@@ -2633,6 +2642,7 @@ def test_timesync_interpolates_between_fixes():
         kalman_localization=True,
         timesync_max_delay_seconds=2.0,   # long timeout — won't fire during this test
         time_source=lambda: clock["t"],
+        dds_domain_participant=provizio_dds.make_domain_participant(TEST_DOMAIN),
     )
 
     # Warm-up fixes so the filter has an estimate
@@ -2729,6 +2739,7 @@ def test_timesync_interpolates_orientation():
         kalman_localization=True,
         timesync_max_delay_seconds=2.0,   # long timeout — won't fire during this test
         time_source=lambda: clock["t"],
+        dds_domain_participant=provizio_dds.make_domain_participant(TEST_DOMAIN),
     )
 
     # Warm-up fixes (origin, yaw 0) so the filter has an estimate
@@ -2818,6 +2829,7 @@ def test_timesync_drops_out_of_order_fix():
         kalman_localization=True,
         timesync_max_delay_seconds=2.0,
         time_source=lambda: clock["t"],
+        dds_domain_participant=provizio_dds.make_domain_participant(TEST_DOMAIN),
     )
 
     H_last, _ = _feed_odometry_warm_up(acc, clock, n_fixes=n_warm_up, v=v,
@@ -2934,6 +2946,7 @@ def test_timesync_stale_cloud_uses_previous_fix():
         kalman_localization=True,
         timesync_max_delay_seconds=5.0,   # long timeout — must not fire during setup
         time_source=lambda: clock["t"],
+        dds_domain_participant=provizio_dds.make_domain_participant(TEST_DOMAIN),
     )
 
     H_last, _ = _feed_odometry_warm_up(acc, clock, n_fixes=n_warm_up, v=v,
@@ -3005,3 +3018,158 @@ def test_timesync_stale_cloud_uses_previous_fix():
 
 
 test_timesync_stale_cloud_uses_previous_fix()
+
+
+# ---------------------------------------------------------------------------
+# The default point filter, LocalizationFilter edge cases and orientation
+# interpolation edge cases -- pure computation, no DDS traffic.
+# ---------------------------------------------------------------------------
+
+def _radar_point(ground_relative_radial_velocity: float) -> List[float]:
+    """A radar point at the origin with a high SNR and the given ground-relative velocity."""
+    return [0.0, 0.0, 0.0, 0.0, 10.0, ground_relative_radial_velocity]
+
+
+def test_is_point_static_threshold():
+    """is_point_static keeps points slower than 2 m/s relative to the ground, either direction;
+    a NaN velocity (the field absent from the source cloud) is not static, as in C++."""
+    is_point_static = provizio_dds.accumulation.is_point_static
+    for velocity, expected in ((0.0, True), (1.99, True), (-1.99, True), (2.0, False),
+                               (-2.0, False), (15.0, False), (float("nan"), False)):
+        assert is_point_static(_radar_point(velocity)) == expected, (
+            f"is_point_static at {velocity} m/s: expected {expected}"
+        )
+
+
+test_is_point_static_threshold()
+
+
+def test_default_point_filter_keeps_static_points():
+    """With no point_filter given, the accumulator keeps only static points once a frame is
+    filtered -- straight away with max_frames_without_filter=0."""
+    accumulator = provizio_dds.accumulation.PointCloudsAccumulator(
+        max_frames_per_radar=5, snr_threshold=0, max_frames_without_filter=0,
+        allow_no_extrinsics=True,
+    )
+    accumulator.accumulate(
+        "test_radar",
+        [_radar_point(velocity) for velocity in (0.5, 3.0, float("nan"), -1.0, -2.5)],
+        provizio_dds.accumulation.RigidTransform(),
+    )
+
+    kept = sorted(point.ground_relative_velocity
+                  for point in accumulator.get_points_local_frame_relative())
+    assert kept == [-1.0, 0.5], f"Expected the two static points, got velocities {kept}"
+
+
+test_default_point_filter_keeps_static_points()
+
+
+def _pose_x(transform) -> float:
+    """The x of a RigidTransform's translation."""
+    return transform.translation()[0]
+
+
+def test_localization_filter_reset_and_nan_updates():
+    """Before its first fix the filter predicts the identity; a NaN fix is dropped without
+    touching the estimate; reset() discards the estimate, and the next fix re-initializes it."""
+    RigidTransform = provizio_dds.accumulation.RigidTransform
+    localization_filter = provizio_dds.accumulation.LocalizationFilter()
+
+    assert not localization_filter.has_estimate(), "a fresh filter must have no estimate"
+    assert _pose_x(localization_filter.predict(5.0)) == 0.0, "no estimate predicts the identity"
+    localization_filter.update(0.0, RigidTransform([float("nan"), 0.0, 0.0], [0.0, 0.0, 0.0]))
+    assert not localization_filter.has_estimate(), "a NaN first fix must not initialize the filter"
+
+    for step in range(10):
+        localization_filter.update(
+            step * 0.1, RigidTransform([step * 1.0, 0.0, 0.0], [0.0, 0.0, 0.0])
+        )
+    before = _pose_x(localization_filter.predict(1.0))
+    localization_filter.update(1.0, RigidTransform([float("nan"), 0.0, 0.0], [0.0, 0.0, 0.0]))
+    after = _pose_x(localization_filter.predict(1.0))
+    assert after == before, f"a NaN fix changed the estimate: {before} -> {after}"
+    assert isclose(before, 10.0, abs_tol=0.5), f"10 m/s for 1 s should predict x ~ 10, got {before}"
+
+    localization_filter.reset()
+    assert not localization_filter.has_estimate(), "reset() must discard the estimate"
+    assert _pose_x(localization_filter.predict(2.0)) == 0.0, "after reset() predicts the identity"
+    localization_filter.update(2.0, RigidTransform([-7.0, 0.0, 0.0], [0.0, 0.0, 0.0]))
+    re_initialized = _pose_x(localization_filter.predict(3.0))
+    assert re_initialized == -7.0, f"re-initialized with no rate: expected -7, got {re_initialized}"
+
+
+test_localization_filter_reset_and_nan_updates()
+
+
+def test_slerp_quaternion_edge_cases():
+    """The slerp takes the short way round for opposite-signed quaternions (one rotation), clamps a
+    dot product rounding above 1, and falls back to the identity for zero quaternions."""
+    slerp = provizio_dds.accumulation._slerp_quaternion
+    yaw_90 = (cos(pi / 4), 0.0, 0.0, sqrt(0.5))
+    negated = tuple(-component for component in yaw_90)
+
+    halfway = slerp(yaw_90, negated, 0.5)
+    assert isclose(abs(float(halfway[0])), cos(pi / 4), abs_tol=1e-9) and isclose(
+        abs(float(halfway[3])), sqrt(0.5), abs_tol=1e-9
+    ), f"q and -q are one rotation, the slerp between them must be it: {halfway}"
+
+    over_unit = (1.0 + 1e-12, 0.0, 0.0, 0.0)
+    parallel = slerp(over_unit, over_unit, 0.3)
+    assert isclose(float(parallel[0]), 1.0, abs_tol=1e-9), f"Got {parallel}"
+
+    zero = slerp((0.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0), 0.5)
+    assert [float(component) for component in zero] == [1.0, 0.0, 0.0, 0.0], f"Got {zero}"
+
+
+test_slerp_quaternion_edge_cases()
+
+
+def test_interpolate_pose_between_fixes_of_one_time():
+    """Two fixes of one header time cannot be interpolated between: the first one is used."""
+    RigidTransform = provizio_dds.accumulation.RigidTransform
+    first = (5.0, RigidTransform([1.0, 0.0, 0.0], [0.0, 0.0, 0.0]))
+    second = (5.0, RigidTransform([9.0, 0.0, 0.0], [0.0, 0.0, 0.0]))
+
+    pose = provizio_dds.accumulation._interpolate_pose(first, second, 7.0)
+
+    assert _pose_x(pose) == 1.0, f"Expected the first fix (x=1), got x={_pose_x(pose)}"
+
+
+test_interpolate_pose_between_fixes_of_one_time()
+
+
+def test_odometry_nan_fix_is_dropped():
+    """A malformed odometry fix (NaN position) is dropped by the Kalman filter, as in C++: the
+    accumulator neither raises nor loses its estimate, and clouds keep being placed from it."""
+    clock = {"t": 0.0}
+    acc = provizio_dds.accumulation.DDSPointCloudsAccumulator(
+        max_frames_per_radar=5,
+        localization_topic="rt/test_odometry_nan_fix",
+        localization_extrinsics_topic=None,
+        extrinsics_topics=[],
+        snr_threshold=0,
+        point_filter=None,
+        kalman_localization=True,
+        time_source=lambda: clock["t"],
+        dds_domain_participant=provizio_dds.make_domain_participant(TEST_DOMAIN),
+    )
+    _feed_odometry_warm_up(acc, clock, n_fixes=10, v=10.0, base_header=0.0, dt=0.1)
+
+    clock["t"] = 1.0
+    malformed = _make_odometry_message(
+        provizio_dds.accumulation.RigidTransform(), header_stamp_s=1.0
+    )
+    malformed.pose().pose().position().x(float("nan"))
+    acc._on_odometry(malformed)
+    acc._on_point_cloud(_make_pc2_message([[0.0, 0.0, 0.0, 0.0, 0.0, 0.0]], "test_radar"))
+
+    points = acc.get_points_local_frame_relative()
+    assert len(points) == 1, f"expected the cloud to be accumulated, got {len(points)} points"
+    placed_x = points[0].position[0]
+    assert isclose(placed_x, 10.0, abs_tol=0.5), (
+        f"the cloud must be placed from the estimate kept through the NaN fix (x ~ 10): {placed_x}"
+    )
+
+
+test_odometry_nan_fix_is_dropped()

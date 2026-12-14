@@ -203,12 +203,14 @@ class LocalizationFilter:
             time_seconds: Monotonic clock time of the measurement in seconds.
             pose: Ego pose at the given time as a RigidTransform.
         """
-        z = self._pose_to_vector(pose)
-        if any(isnan(v) for v in z):
+        if np.isnan(pose.matrix()).any():
             # A NaN pose (e.g. from a malformed odometry message) would poison value/covariance for the rest of
             # the session: _initialized never clears, so has_estimate() would keep returning a NaN estimate.
-            # Drop the update and keep the prior state intact.
+            # Drop the update and keep the prior state intact. Checked on the matrix, before
+            # decomposing it: a NaN anywhere in a pose spreads through its whole matrix, whose
+            # rotation then cannot be decomposed (numpy.linalg.LinAlgError) into NaN channels.
             return
+        z = self._pose_to_vector(pose)
         if not self._initialized:
             for i in range(6):
                 self._value[i] = z[i]
