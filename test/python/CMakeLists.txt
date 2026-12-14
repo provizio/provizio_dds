@@ -295,6 +295,14 @@ add_test(NAME python_point_cloud2_test COMMAND
 )
 set_tests_properties(python_point_cloud2_test PROPERTIES TIMEOUT 30)
 
+# WGS 84 geodetic / ECEF / local ENU conversions (gps_utils, used by the NavSatFix-fed point clouds
+# accumulation). Pure computation, no DDS participants.
+add_test(NAME python_gps_utils_test COMMAND
+    "${PYTHON_EXECUTABLE}" -q -X faulthandler -m provizio_test_deadline ./gps_utils_test.py
+    WORKING_DIRECTORY "${TEST_PATH}"
+)
+set_tests_properties(python_gps_utils_test PROPERTIES TIMEOUT 30)
+
 add_test(NAME python_publisher_no_leaks_test COMMAND
     "${PYTHON_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/run_parallel.py"
     "\"${PYTHON_EXECUTABLE}\" -q -X faulthandler -m provizio_test_deadline ./python_publisher_no_leaks_test.py"
@@ -874,7 +882,8 @@ if(WIN32)
         python_serial_service_cpp_concurrent_requests python_service_cpp_requests_concurrent
         python_request_response_service_client python_request_response_concurrent_service_client
         python_service_client_cpp_service cpp_service_client_python_service
-        python_point_cloud2_test python_publisher_no_leaks_test python_subscriber_no_leaks_test
+        python_point_cloud2_test python_gps_utils_test
+        python_publisher_no_leaks_test python_subscriber_no_leaks_test
         python_stop_subscriber_test accumulation_test
         legacy_api_compat_test
     )
