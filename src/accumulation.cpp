@@ -501,6 +501,24 @@ namespace provizio::dds::accumulation
                 return;
             }
 
+            // Drop a malformed fix (a NaN or infinite pose) before anything is mutated, as on_nav_sat_fix_message
+            // does: stored as the latest pose or as a timesync fix, it would place clouds at NaN.
+            const auto &pose = odometry.pose().pose();
+            const auto &position = pose.position();
+            const auto &orientation = pose.orientation();
+            const std::array<double, 7> pose_components{position.x(),    position.y(),    position.z(),
+                                                        orientation.w(), orientation.x(), orientation.y(),
+                                                        orientation.z()};
+            bool pose_is_finite = true;
+            for (const double component : pose_components)
+            {
+                pose_is_finite = pose_is_finite && std::isfinite(component);
+            }
+            if (!pose_is_finite)
+            {
+                return;
+            }
+
             // Under timesync: compute the message's header time up front so the staleness guard runs
             // before any state is mutated. The same header_s is reused in the filter-update block below.
             const double header_s = (options.timesync_max_delay_seconds > 0.0)
@@ -516,9 +534,6 @@ namespace provizio::dds::accumulation
             // received); a change retroactively re-places already-accumulated data so nothing is lost.
             sync_localization_extrinsics();
 
-            const auto &pose = odometry.pose().pose();
-            const auto &position = pose.position();
-            const auto &orientation = pose.orientation();
             latest_ego_localization = point_clouds_accumulator::localization_from_sensor_to_ego_frame(
                 rigid_transform{{position.x(), position.y(), position.z()},
                                 {orientation.w(), orientation.x(), orientation.y(), orientation.z()}},

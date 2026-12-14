@@ -21,6 +21,7 @@
 #include <cmath>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -137,6 +138,47 @@ namespace
         }
         return 0;
     }
+
+    // An infinite fix is dropped like a NaN one, and fixes so large that the filter's own arithmetic
+    // overflows (inf - inf is NaN) reset it rather than leave it predicting NaN for the rest of the
+    // session: the next ordinary fix starts it again. Mirrors the Python LocalizationFilter.
+    // Returns the number of failures recorded by the test case.
+    int test_non_finite_fixes()
+    {
+        constexpr double held_position_x_m = 1.0;
+        constexpr double huge_position_m = 1.5e308;
+        constexpr double restart_position_x_m = 3.0;
+        constexpr double tolerance_m = 1e-9;
+        constexpr double fix_period_s = 0.1;
+        constexpr double restart_time_s = 1.0;
+
+        int failures = 0;
+        localization_filter filter;
+        filter.update(0.0, pose(held_position_x_m, 0.0, 0.0));
+        filter.update(fix_period_s, pose(std::numeric_limits<double>::infinity(), 0.0, 0.0));
+        failures += check_near(filter.predict(fix_period_s).translation()[0], held_position_x_m, tolerance_m,
+                               "non_finite: an infinite fix was not dropped");
+
+        const std::array<double, 3> huge_positions_m{huge_position_m, -huge_position_m, huge_position_m};
+        double time_s = 2 * fix_period_s;
+        for (const double position_m : huge_positions_m)
+        {
+            filter.update(time_s, pose(position_m, 0.0, 0.0));
+            if (filter.has_estimate() && !std::isfinite(filter.predict(time_s).translation()[0]))
+            {
+                std::cerr << "FAIL: non_finite: the filter predicts a non-finite pose after overflowing fixes\n";
+                ++failures;
+            }
+            time_s += fix_period_s;
+        }
+        filter.update(restart_time_s, pose(restart_position_x_m, 0.0, 0.0));
+        if (!filter.has_estimate() || !std::isfinite(filter.predict(restart_time_s).translation()[0]))
+        {
+            std::cerr << "FAIL: non_finite: an ordinary fix did not leave a finite estimate\n";
+            ++failures;
+        }
+        return failures;
+    }
 }  // namespace
 
 int main(int argc, char **argv)
@@ -160,6 +202,10 @@ int main(int argc, char **argv)
     else if (which == "yaw_wrap")
     {
         failures = test_yaw_wrap();
+    }
+    else if (which == "non_finite_fixes")
+    {
+        failures = test_non_finite_fixes();
     }
     else
     {

@@ -15,7 +15,8 @@
 # limitations under the License.
 
 import provizio_dds
-from math import radians, isclose, sqrt, pi, cos
+from math import radians, isclose, isfinite, sqrt, pi, cos
+import os
 import time
 import threading
 from typing import List
@@ -3442,12 +3443,13 @@ def test_extrinsics_topic_given_as_a_string():
         provizio_dds.make_domain_participant(TEST_DOMAIN), topic,
         provizio_dds.TransformStampedPubSubType,
     )
-    _wait_until_matched(publisher)
+    timeout_sec = 15.0 * float(os.environ.get("PROVIZIO_DDS_TEST_TIMEOUT_SCALE", "1") or "1")
+    _wait_until_matched(publisher, timeout_sec=timeout_sec)
     radar_extrinsics = provizio_dds.accumulation.RigidTransform([2.0, 0.0, 0.0], [0.0, 0.0, 0.0])
     publish_extrinsics(publisher, radar_extrinsics, "test_radar")
 
     cloud = _make_pc2_message([[1.0, 0.0, 0.0, 0.0, 0.0, 0.0]], "test_radar")
-    deadline = time.monotonic() + 15.0
+    deadline = time.monotonic() + timeout_sec
     while not _placed_x(acc) and time.monotonic() < deadline:
         acc._on_point_cloud(cloud)  # dropped until the extrinsics have arrived
         time.sleep(0.05)
@@ -3455,3 +3457,82 @@ def test_extrinsics_topic_given_as_a_string():
 
 
 test_extrinsics_topic_given_as_a_string()
+
+
+def test_localization_filter_survives_non_finite_and_overflowing_fixes():
+    """An infinite fix is dropped like a NaN one, and fixes so large that the filter's own
+    arithmetic overflows reset it rather than leave it predicting NaN for the rest of the session:
+    the next ordinary fix starts it again. Mirrors the C++ localization_filter."""
+    RigidTransform = provizio_dds.accumulation.RigidTransform
+    localization_filter = provizio_dds.accumulation.LocalizationFilter()
+    localization_filter.update(0.0, RigidTransform([1.0, 0.0, 0.0], [0.0, 0.0, 0.0]))
+    localization_filter.update(0.1, RigidTransform([float("inf"), 0.0, 0.0], [0.0, 0.0, 0.0]))
+    assert _pose_x(localization_filter.predict(0.1)) == 1.0, "an infinite fix was not dropped"
+
+    for time_s, x in ((0.2, 1.5e308), (0.3, -1.5e308), (0.4, 1.5e308)):
+        localization_filter.update(time_s, RigidTransform([x, 0.0, 0.0], [0.0, 0.0, 0.0]))
+        predicted = _pose_x(localization_filter.predict(time_s))
+        assert not localization_filter.has_estimate() or isfinite(predicted), (
+            f"the filter predicts {predicted} after overflowing fixes"
+        )
+    localization_filter.update(1.0, RigidTransform([3.0, 0.0, 0.0], [0.0, 0.0, 0.0]))
+    recovered = _pose_x(localization_filter.predict(1.0))
+    assert localization_filter.has_estimate() and isfinite(recovered), (
+        f"an ordinary fix did not restart the filter: {recovered}"
+    )
+
+
+test_localization_filter_survives_non_finite_and_overflowing_fixes()
+
+
+def _malformed_odometry(header_stamp_s: float):
+    """An odometry message of the default child frame whose position is NaN."""
+    message = _make_odometry_message(
+        provizio_dds.accumulation.RigidTransform(), header_stamp_s=header_stamp_s
+    )
+    message.pose().pose().position().x(float("nan"))
+    return message
+
+
+def test_odometry_nan_fix_is_dropped_under_timesync():
+    """Under timesync, a malformed odometry fix is not taken as a fix: a buffered cloud is placed
+    between the good fixes bracketing it, and nothing raises on the way."""
+    clock = {"t": 0.0}
+    acc = _fake_clock_accumulator(clock, "test_odometry_nan_timesync",
+                                  timesync_max_delay_seconds=5.0)
+    RigidTransform = provizio_dds.accumulation.RigidTransform
+    clock["t"] = 10.0
+    acc._on_odometry(_make_odometry_message(RigidTransform([0.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
+                                            header_stamp_s=10.0))
+    acc._on_point_cloud(_make_pc2_message([[0.0, 0.0, 0.0, 0.0, 0.0, 0.0]], "test_radar",
+                                          header_stamp_s=10.05))
+    clock["t"] = 10.06
+    acc._on_odometry(_malformed_odometry(10.06))
+    clock["t"] = 10.1
+    acc._on_odometry(_make_odometry_message(RigidTransform([1.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
+                                            header_stamp_s=10.1))
+
+    placed = _placed_x(acc)
+    assert len(placed) == 1 and isclose(placed[0], 0.5, abs_tol=1e-6), (
+        f"expected the cloud between the good fixes (x=0.5): {placed}"
+    )
+
+
+test_odometry_nan_fix_is_dropped_under_timesync()
+
+
+def test_odometry_nan_fix_is_dropped_without_the_filter():
+    """Without the Kalman filter, a malformed odometry fix does not replace the latest pose: a
+    cloud received after it is placed at the last good one, not at NaN."""
+    clock = {"t": 0.0}
+    acc = _fake_clock_accumulator(clock, "test_odometry_nan_no_filter",
+                                  kalman_localization=False)
+    acc._on_odometry(_make_odometry_message(
+        provizio_dds.accumulation.RigidTransform([4.0, 0.0, 0.0], [0.0, 0.0, 0.0])))
+    acc._on_odometry(_malformed_odometry(0.0))
+    acc._on_point_cloud(_make_pc2_message([[0.0, 0.0, 0.0, 0.0, 0.0, 0.0]], "test_radar"))
+
+    assert _placed_x(acc) == [4.0], f"expected the cloud at the last good pose: {_placed_x(acc)}"
+
+
+test_odometry_nan_fix_is_dropped_without_the_filter()

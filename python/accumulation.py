@@ -33,7 +33,7 @@ from transforms3d._gohlketransforms import (
     translation_from_matrix,
     quaternion_from_matrix,
 )
-from math import isnan, atan2, pi, fmod, acos, sin, sqrt
+from math import isfinite, isnan, atan2, pi, fmod, acos, sin, sqrt
 
 if __package__ or "." in __name__:
     from . import point_cloud2
@@ -203,12 +203,13 @@ class LocalizationFilter:
             time_seconds: Monotonic clock time of the measurement in seconds.
             pose: Ego pose at the given time as a RigidTransform.
         """
-        if np.isnan(pose.matrix()).any():
-            # A NaN pose (e.g. from a malformed odometry message) would poison value/covariance for the rest of
-            # the session: _initialized never clears, so has_estimate() would keep returning a NaN estimate.
-            # Drop the update and keep the prior state intact. Checked on the matrix, before
-            # decomposing it: a NaN anywhere in a pose spreads through its whole matrix, whose
-            # rotation then cannot be decomposed (numpy.linalg.LinAlgError) into NaN channels.
+        if not np.isfinite(pose.matrix()).all():
+            # A NaN or infinite pose (e.g. from a malformed odometry message) would poison
+            # value/covariance for the rest of the session: _initialized never clears, so
+            # has_estimate() would keep returning a NaN estimate. Drop the update and keep the prior
+            # state intact. Checked on the matrix, before decomposing it: a NaN anywhere in a pose
+            # spreads through its whole matrix, whose rotation then cannot be decomposed
+            # (numpy.linalg.LinAlgError) at all.
             return
         z = self._pose_to_vector(pose)
         if not self._initialized:
@@ -258,6 +259,12 @@ class LocalizationFilter:
         # or the next update would compute an inflated dt from the older timestamp.
         if time_seconds > self._last_time:
             self._last_time = time_seconds
+        # Finite fixes far enough apart overflow the arithmetic above (inf - inf is NaN), which
+        # would leave the estimate NaN for good. Start over from the next fix instead.
+        if not all(isfinite(v) for v in self._value + self._rate) or not all(
+            isfinite(element) for covariance in self._cov for row in covariance for element in row
+        ):
+            self.reset()
 
     def predict(self, time_seconds: float) -> "RigidTransform":
         """Return the predicted ego pose at the given time.
@@ -877,6 +884,18 @@ class DDSPointCloudsAccumulator:
             if odometry.child_frame_id() != self.localization_frame_id:
                 return
 
+            # Drop a malformed fix (a NaN or infinite pose) before anything is mutated, as
+            # _on_nav_sat_fix does: stored as the latest pose or as a timesync fix, it would place
+            # clouds at NaN, or fail their interpolation.
+            pose = odometry.pose().pose()
+            position = pose.position()
+            orientation = pose.orientation()
+            if not all(isfinite(component) for component in (
+                position.x(), position.y(), position.z(),
+                orientation.w(), orientation.x(), orientation.y(), orientation.z(),
+            )):
+                return
+
             # Under timesync: compute the header time up front so the staleness guard runs before
             # any state is mutated. The same header_s is reused in the filter-update block below.
             if self._timesync:
@@ -890,10 +909,6 @@ class DDSPointCloudsAccumulator:
             # Reconcile the localization extrinsics (assumed identity until the localization frame's transform is
             # received); a change retroactively re-places already-accumulated data so nothing is lost.
             self._sync_localization_extrinsics()
-
-            pose = odometry.pose().pose()
-            position = pose.position()
-            orientation = pose.orientation()
 
             self._latest_ego_localization = (
                 PointCloudsAccumulator.localization_from_sensor_to_ego_frame(

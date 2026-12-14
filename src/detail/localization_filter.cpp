@@ -81,11 +81,11 @@ namespace provizio::dds::accumulation::detail
         const auto measurement = pose_to_vector(pose);
         for (const double channel_measurement : measurement)
         {
-            if (std::isnan(channel_measurement))
+            if (!std::isfinite(channel_measurement))
             {
-                // A NaN pose (e.g. from a malformed odometry message) would poison value/covariance for the rest
-                // of the session: initialized never clears, so has_estimate() would keep returning a NaN estimate.
-                // Drop the update and keep the prior state intact.
+                // A NaN or infinite pose (e.g. from a malformed odometry message) would poison value/covariance for
+                // the rest of the session: initialized never clears, so has_estimate() would keep returning a NaN
+                // estimate. Drop the update and keep the prior state intact.
                 return;
             }
         }
@@ -173,6 +173,32 @@ namespace provizio::dds::accumulation::detail
         if (time_seconds > last_time)
         {
             last_time = time_seconds;
+        }
+
+        // Finite fixes far enough apart overflow the arithmetic above (inf - inf is NaN), which would leave the
+        // estimate NaN for good. Start over from the next fix instead.
+        bool state_is_finite = true;
+        for (const double element : value)
+        {
+            state_is_finite = state_is_finite && std::isfinite(element);
+        }
+        for (const double element : rate)
+        {
+            state_is_finite = state_is_finite && std::isfinite(element);
+        }
+        for (const auto &channel_covariance : covariance)
+        {
+            for (const auto &row : channel_covariance)
+            {
+                for (const double element : row)
+                {
+                    state_is_finite = state_is_finite && std::isfinite(element);
+                }
+            }
+        }
+        if (!state_is_finite)
+        {
+            reset();
         }
     }
 
