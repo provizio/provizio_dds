@@ -622,6 +622,14 @@ add_test(NAME python_per_type_qos_parity COMMAND
     "${CMAKE_SOURCE_DIR}/src/qos_defaults_checks.cpp"
     WORKING_DIRECTORY "${TEST_PATH}"
 )
+# QosDefaults' guidance on the attributes the history-depth split removed (on the class and on an
+# instance, read or assigned), its message for unknown names, and its per-type lookup. Import-only.
+add_test(NAME python_qos_defaults COMMAND
+    "${PYTHON_EXECUTABLE}" -q -X faulthandler -m provizio_test_deadline ./python_qos_defaults_test.py
+    WORKING_DIRECTORY "${TEST_PATH}"
+)
+set_tests_properties(python_qos_defaults PROPERTIES TIMEOUT 30)
+
 # The bundled-vs-system C++ runtime preference in the package's __init__ (see the test).
 add_test(NAME python_stdlib_preference COMMAND
     "${PYTHON_EXECUTABLE}" -q -X faulthandler -m provizio_test_deadline
@@ -908,7 +916,7 @@ if(WIN32)
         python_serial_service_cpp_concurrent_requests python_service_cpp_requests_concurrent
         python_request_response_service_client python_request_response_concurrent_service_client
         python_service_client_cpp_service cpp_service_client_python_service
-        python_point_cloud2_test python_gps_utils_test
+        python_point_cloud2_test python_gps_utils_test python_qos_defaults
         python_publisher_no_leaks_test python_subscriber_no_leaks_test
         python_stop_subscriber_test accumulation_test
         legacy_api_compat_test
