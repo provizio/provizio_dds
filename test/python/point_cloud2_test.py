@@ -21,7 +21,11 @@
 import math
 import sys
 import types
+from typing import List, Sequence
+
+import numpy as np
 import provizio_dds
+from provizio_dds import point_cloud2 as pc2
 
 
 # ---------------------------------------------------------------------------
@@ -68,6 +72,109 @@ def test_radar_point_cloud_creation():
         str(read_pts[1])
         == "Point(x=np.float32(1.0), y=np.float32(2.0), z=np.float32(3.0), radar_relative_radial_velocity=np.float32(4.0), signal_to_noise_ratio=np.float32(5.0), ground_relative_radial_velocity=np.float32(nan))"
     ), "Got:" + str(read_pts[1])
+
+
+# ---------------------------------------------------------------------------
+# create_cloud from an unstructured (plain 2-D) NumPy array
+# ---------------------------------------------------------------------------
+
+def _float32_fields(names: Sequence[str]) -> List[provizio_dds.PointField]:
+    """PointFields of one FLOAT32 value each, packed in the order given."""
+    fields = []
+    for index, name in enumerate(names):
+        field = provizio_dds.PointField()
+        field.name(name)
+        field.offset(4 * index)
+        field.datatype(provizio_dds.FLOAT32)
+        field.count(1)
+        fields.append(field)
+    return fields
+
+
+def test_create_cloud_from_unstructured_numpy_array() -> None:
+    """A plain (N, fields) array is accepted when every field has the same datatype. Every
+    PointField is a separate object, so this fails if the fields are compared by anything other
+    than their datatype values."""
+    points = np.arange(12, dtype=np.float32).reshape(4, 3)
+    cloud = pc2.create_cloud(
+        pc2.make_header(1, 2, "unstructured"), _float32_fields(("x", "y", "z")), points
+    )
+
+    assert cloud.width() == 4, f"width: expected 4, got {cloud.width()}"
+    assert cloud.height() == 1, f"height: expected 1, got {cloud.height()}"
+    assert cloud.point_step() == 12, f"point_step: expected 12, got {cloud.point_step()}"
+    read_back = pc2.read_points_numpy(cloud)
+    assert np.array_equal(read_back, points), f"Got: {read_back}"
+
+
+def test_create_cloud_from_unstructured_numpy_array_reuses_received_fields() -> None:
+    """The fields of a received cloud (a SWIG vector, not a Python list) can describe a new
+    unstructured array."""
+    header = pc2.make_header(0, 0, "unstructured")
+    received = pc2.create_cloud(header, _float32_fields(("x", "y")), [(1.0, 2.0)])
+    points = np.array([[3.0, 4.0], [5.0, 6.0]], dtype=np.float32)
+
+    cloud = pc2.create_cloud(header, received.fields(), points)
+
+    assert np.array_equal(pc2.read_points_numpy(cloud), points)
+
+
+def test_create_cloud_from_unstructured_numpy_array_rejects_mixed_datatypes() -> None:
+    """An unstructured array has a single dtype, so it cannot describe fields of different
+    datatypes."""
+    fields = _float32_fields(("x", "y"))
+    fields[1].datatype(provizio_dds.UINT8)
+    try:
+        pc2.create_cloud(
+            pc2.make_header(0, 0, "mixed"), fields, np.zeros((2, 2), dtype=np.float32)
+        )
+    except AssertionError as error:
+        assert "same datatype" in str(error), f"Unexpected message: {error}"
+        assert "  " not in str(error), f"Message holds a run of spaces: {error!r}"
+    else:
+        assert False, "Expected an AssertionError for mixed datatypes"
+
+
+def test_create_cloud_rejects_structured_array_of_other_fields() -> None:
+    """A structured array must have exactly the fields' names, offsets and types."""
+    fields = _float32_fields(("x", "y"))
+    points = np.zeros(2, dtype=[("x", np.float32), ("z", np.float32)])
+    try:
+        pc2.create_cloud(pc2.make_header(0, 0, "structured"), fields, points)
+    except AssertionError as error:
+        assert "do not match" in str(error), f"Unexpected message: {error}"
+        assert "  " not in str(error), f"Message holds a run of spaces: {error!r}"
+    else:
+        assert False, "Expected an AssertionError for a structured array of other fields"
+
+
+def test_create_cloud_rejects_three_dimensional_points() -> None:
+    """Points can be organized in two dimensions at most."""
+    fields = _float32_fields(("x",))
+    points = np.zeros((2, 2, 2), dtype=[("x", np.float32)])
+    try:
+        pc2.create_cloud(pc2.make_header(0, 0, "3d"), fields, points)
+    except AssertionError as error:
+        assert "Too many dimensions" in str(error), f"Unexpected message: {error}"
+        assert "  " not in str(error), f"Message holds a run of spaces: {error!r}"
+    else:
+        assert False, "Expected an AssertionError for three-dimensional points"
+
+
+def test_radar_point_cloud_from_numpy_array() -> None:
+    """make_radar_point_cloud takes a plain (N, 6) array, float32 or the float64 NumPy defaults
+    to."""
+    header = pc2.make_header(5, 6, "radar")
+    for dtype in (np.float32, np.float64):
+        points = np.arange(18, dtype=dtype).reshape(3, 6)
+        cloud = pc2.make_radar_point_cloud(header, points)
+
+        label = dtype.__name__
+        assert cloud.width() == 3, f"{label}: width: expected 3, got {cloud.width()}"
+        assert cloud.point_step() == 24, f"{label}: point_step: got {cloud.point_step()}"
+        read_back = pc2.read_points_numpy(cloud)
+        assert read_back.dtype == np.float32, f"{label}: dtype: got {read_back.dtype}"
+        assert np.array_equal(read_back, points.astype(np.float32)), f"{label}: Got: {read_back}"
 
 
 # ---------------------------------------------------------------------------
@@ -470,6 +577,12 @@ def test_entity_per_entity_kind_methods():
 # ---------------------------------------------------------------------------
 
 test_radar_point_cloud_creation()
+test_create_cloud_from_unstructured_numpy_array()
+test_create_cloud_from_unstructured_numpy_array_reuses_received_fields()
+test_create_cloud_from_unstructured_numpy_array_rejects_mixed_datatypes()
+test_create_cloud_rejects_structured_array_of_other_fields()
+test_create_cloud_rejects_three_dimensional_points()
+test_radar_point_cloud_from_numpy_array()
 test_radar_entities_creation()
 test_read_points_list_camera_entities()
 test_read_points_list_empty()

@@ -335,28 +335,33 @@ def create_cloud(
 
     :param header: The point cloud header. (Type: provizio_dds.Header)
     :param fields: The point cloud fields. (Type: Sequence of provizio_dds.PointField)
-    :param points: The point cloud points. List of iterables, i.e. one iterable
-                   for each point, with the elements of each iterable being the
-                   values of the fields for that point (in the same order as
-                   the fields parameter)
+    :param points: The point cloud points: an iterable of iterables, one per point, with the
+                   elements of each being the values of the fields for that point (in the same
+                   order as the fields parameter); a structured NumPy array laid out as the fields;
+                   or, when all fields share one datatype, a plain (N, fields) NumPy array
     :param is_dense: True if there are no invalid points
     :return: The point cloud as provizio_dds.PointCloud2
     """
+    # The input checks below are asserts, as in ROS 2's sensor_msgs_py, which this module follows.
     # Check if input is numpy array
     if isinstance(points, np.ndarray):
         # Check if this is an unstructured array
         if points.dtype.names is None:
             assert all(
-                fields[0].datatype == field.datatype for field in fields[1:]
-            ), "All fields need to have the same datatype. Pass a structured NumPy array \
-                    with multiple dtypes otherwise."
+                fields[0].datatype() == field.datatype() for field in fields[1:]
+            ), (
+                "All fields need to have the same datatype. Pass a structured NumPy array "
+                "with multiple dtypes otherwise."
+            )
             # Convert unstructured to structured array
             points = unstructured_to_structured(points, dtype=dtype_from_fields(fields))
         else:
             assert points.dtype == dtype_from_fields(
                 fields
-            ), "PointFields and structured NumPy array dtype do not match for all fields! \
-                    Check their field order, names and types."
+            ), (
+                "PointFields and structured NumPy array dtype do not match for all fields! "
+                "Check their field order, names and types."
+            )
     else:
         # Cast python objects to structured NumPy array (slow)
         points = np.array(
@@ -368,8 +373,10 @@ def create_cloud(
     # Handle organized clouds
     assert (
         len(points.shape) <= 2
-    ), "Too many dimensions for organized cloud! \
-            Points can only be organized in max. two dimensional space"
+    ), (
+        "Too many dimensions for organized cloud! "
+        "Points can only be organized in max. two dimensional space"
+    )
     height = 1
     width = points.shape[0]
     # Check if input points are an organized cloud (2D array of points)
