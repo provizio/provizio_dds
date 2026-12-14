@@ -654,6 +654,35 @@ foreach(_cbe_case on_data on_has_publisher_changed on_has_subscriber_changed ser
     set_tests_properties(python_callback_exceptions_${_cbe_case} PROPERTIES TIMEOUT 45)
 endforeach()
 
+# Member setters of the generated message types: setting a member from a Python object must copy
+# it and leave the object to its caller, whether owned or borrowed from another message (see
+# detect_swig_rvalue_overloads.py for the overload that did neither). The sweeps cover every member
+# whose value is a wrapped object; the named cases use the object afterwards, as user code would,
+# and so crash rather than fail when that overload is back -- hence one process per case.
+# Import-only, no DDS participants, so each returns in well under a second.
+set(_PYTHON_SWIG_MEMBER_SETTERS_TEST_NAMES)
+foreach(_sms_case borrowed_sweep owned_sweep copy_constructor_sweep
+        point_cloud2_fields_owned_vector pose_position_owned_point)
+    add_test(NAME python_swig_member_setters_${_sms_case} COMMAND
+        "${PYTHON_EXECUTABLE}" -q -X faulthandler -m provizio_test_deadline
+        ./python_swig_member_setters_test.py ${_sms_case}
+        WORKING_DIRECTORY "${TEST_PATH}"
+    )
+    list(APPEND _PYTHON_SWIG_MEMBER_SETTERS_TEST_NAMES python_swig_member_setters_${_sms_case})
+    set_tests_properties(python_swig_member_setters_${_sms_case} PROPERTIES TIMEOUT 30)
+endforeach()
+
+# The helpers producing the bindings' fixes (cmake/python_bindings/swig_main_i.cmake), on
+# synthetic generated sources: how the moving-overload scan reads scopes, that it fails the
+# configure rather than emit less when a header declares a moving overload it cannot account for,
+# and the array lookup fragments. Pure Python, reading the helpers from the source tree.
+add_test(NAME python_swig_main_i_helpers COMMAND
+    "${PYTHON_EXECUTABLE}" -q -X faulthandler -m provizio_test_deadline
+    ./swig_main_i_helpers_test.py "${CMAKE_SOURCE_DIR}/cmake/python_bindings"
+    WORKING_DIRECTORY "${TEST_PATH}"
+)
+set_tests_properties(python_swig_main_i_helpers PROPERTIES TIMEOUT 30)
+
 # Env-var resolution cases — each forces a fresh process so the
 # function-local cache in _resolve_env_once observes the configured
 # env value on its first (and only) call. Mirrors the C++ env_recovery_*
@@ -832,6 +861,8 @@ if(WIN32)
         ${_PYTHON_TRANSPORT_TUNING_TEST_NAMES}
         ${_PYTHON_VPN_INTERFACES_TEST_NAMES}
         ${_PYTHON_CALLBACK_EXCEPTIONS_TEST_NAMES}
+        ${_PYTHON_SWIG_MEMBER_SETTERS_TEST_NAMES}
+        python_swig_main_i_helpers
         python_pub_python_sub python_pub_python_sub_type_reuse
         python_pub_cpp_sub cpp_pub_python_sub
         python_request_response python_request_response_async

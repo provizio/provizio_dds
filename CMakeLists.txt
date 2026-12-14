@@ -1925,6 +1925,13 @@ else(HAS_BIN_CACHE)
             LANGUAGE python
             SOURCES ${MAIN_I}
         )
+        # The module pins the lookup of its own fixed-size array types with specializations of SWIG's
+        # inline swig::traits_info<>::type_info() (see cmake/python_bindings/detect_swig_array_templates.py).
+        # Fast-DDS-python's module may instantiate the same function for the same C++ type, and macOS's
+        # dyld coalesces the weak definitions of inline functions across every loaded image, which would
+        # let that one stand in for ours. Hidden inline functions stay each module's own. (Linux loads
+        # Python extensions RTLD_LOCAL, and Windows does not coalesce at all.)
+        set_target_properties(provizio_dds_python_types PROPERTIES VISIBILITY_INLINES_HIDDEN ON)
 
         # Add all IDL directories to include directories, as generated files
         # include their headers just as #include "filename.{h,hpp}". Fast-DDS-Gen v4
