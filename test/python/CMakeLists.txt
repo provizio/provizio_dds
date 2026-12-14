@@ -662,6 +662,25 @@ foreach(_cbe_case on_data on_has_publisher_changed on_has_subscriber_changed ser
     set_tests_properties(python_callback_exceptions_${_cbe_case} PROPERTIES TIMEOUT 45)
 endforeach()
 
+# The lifecycle of the request/response API (python_service_client_test.py): ServiceClient's
+# wait_for_service and request() giving up on a service that never matches (and request() matching
+# afresh after that), close() cancelling requests still waiting for a match or a response -- from the
+# loop's thread, another thread, and after the loop closed -- the endpoints going with a client that
+# is garbage collected, and the topic-name checks of ServiceClient, Service and request(). In-process,
+# each case on a domain and service names of its own; the slowest waits for one service match.
+set(_PYTHON_SERVICE_CLIENT_TEST_NAMES)
+foreach(_sc_case requires_topic_or_service_name wait_for_service_times_out
+        request_matches_afresh_after_a_timeout close_cancels_requests close_from_another_thread
+        close_after_the_loop_closed released_on_garbage_collection request_publish_failure)
+    add_test(NAME python_service_client_${_sc_case} COMMAND
+        "${PYTHON_EXECUTABLE}" -q -X faulthandler -m provizio_test_deadline
+        ./python_service_client_test.py ${_sc_case}
+        WORKING_DIRECTORY "${TEST_PATH}"
+    )
+    list(APPEND _PYTHON_SERVICE_CLIENT_TEST_NAMES python_service_client_${_sc_case})
+    set_tests_properties(python_service_client_${_sc_case} PROPERTIES TIMEOUT 60)
+endforeach()
+
 # Member setters of the generated message types: setting a member from a Python object must copy
 # it and leave the object to its caller, whether owned or borrowed from another message (see
 # detect_swig_rvalue_overloads.py for the overload that did neither). The sweeps cover every member
@@ -870,6 +889,7 @@ if(WIN32)
         ${_PYTHON_VPN_INTERFACES_TEST_NAMES}
         ${_PYTHON_CALLBACK_EXCEPTIONS_TEST_NAMES}
         ${_PYTHON_SWIG_MEMBER_SETTERS_TEST_NAMES}
+        ${_PYTHON_SERVICE_CLIENT_TEST_NAMES}
         python_swig_main_i_helpers
         python_pub_python_sub python_pub_python_sub_type_reuse
         python_pub_cpp_sub cpp_pub_python_sub

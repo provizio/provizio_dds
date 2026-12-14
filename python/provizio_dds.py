@@ -4676,19 +4676,20 @@ async def request(
     :param durability_kind: Optional, a DDS durability kind (e.g. VOLATILE_DURABILITY_QOS or TRANSIENT_LOCAL_DURABILITY_QOS) applied to the request Publisher and response Subscriber; None keeps the current default (volatile / Fast-DDS / XML default)
     :param int endpoint_history_depth: KEEP_LAST history depth for the request/response endpoints; USE_DEFAULT_HISTORY_DEPTH (-1) keeps the current default
     :returns: The response data instance
+    :raises ValueError: If a topic name is omitted and service_name is not given either
     :raises ServiceMatchingTimeoutError: If endpoints fail to match within the timeout
     :raises RequestPublishError: If publishing the request fails
     """
+    # Validate with raise, not assert, as ServiceClient does: `python -O` strips asserts, after
+    # which a missing service_name would surface as a TypeError from the concatenation below.
     if request_topic_name is None:
-        assert (
-            service_name is not None
-        ), "Either of request_topic_name or service_name are required"
+        if service_name is None:
+            raise ValueError("Either of request_topic_name or service_name are required")
         request_topic_name = _request_prefix + service_name + _request_suffix
 
     if response_topic_name is None:
-        assert (
-            service_name is not None
-        ), "Either of response_topic_name or service_name are required"
+        if service_name is None:
+            raise ValueError("Either of response_topic_name or service_name are required")
         response_topic_name = _response_prefix + service_name + _response_suffix
 
     loop = asyncio.get_running_loop()
@@ -4858,12 +4859,23 @@ class ServiceClient:
             else endpoint_history_depth
         )
 
+        # Responses reach this client through a weak reference. Fast-DDS holds the response
+        # Subscriber's listener for as long as its reader lives, so a callback bound to the client
+        # would keep the client alive whatever its callers do: __del__ would never run, and a client
+        # dropped without close() would keep its endpoints matched until the participant went.
+        weak_self = weakref.ref(self)
+
+        def on_response(data, info):
+            client = weak_self()
+            if client is not None:
+                client._on_response(data, info)
+
         self._response_subscriber = Subscriber(
             domain_participant,
             response_topic_name,
             response_pub_sub_type,
             response_data_type,
-            self._on_response,
+            on_response,
             reliability_kind=RELIABLE_RELIABILITY_QOS,
             max_history_depth=effective_history_depth,
             durability_kind=durability_kind,
@@ -5220,6 +5232,7 @@ class Service:
         :param int max_history_depth: The maximum number of requests to queue (the request QUEUE SIZE): a positive value sets the queue size, MINIMAL_REQUEST_QUEUE (0) uses a minimal queue (1), USE_DEFAULT_HISTORY_DEPTH (-1) uses the default (10). This is distinct from endpoint_history_depth (the underlying endpoints' KEEP_LAST history depth).
         :param durability_kind: Optional, a DDS durability kind (e.g. VOLATILE_DURABILITY_QOS or TRANSIENT_LOCAL_DURABILITY_QOS) applied to the underlying request/response endpoints; None keeps the historical defaults (the request Subscriber stays on the Fast-DDS / XML default durability; the response Publisher defaults to TRANSIENT_LOCAL_DURABILITY_QOS so a just-late client's response reader still receives the response).
         :param int endpoint_history_depth: KEEP_LAST history depth for the underlying request/response endpoints; USE_DEFAULT_HISTORY_DEPTH (-1) sizes both at the standard default queue depth of 10 -- matching the number of requests a ServiceClient may have in flight -- decoupled from max_history_depth so a minimal request queue can't shrink either of them. Distinct from max_history_depth (request queue size).
+        :raises ValueError: If a topic name is omitted and service_name is not given either
         """
         default_max_queue_size = 10
         minimal_max_queue_size = 1
@@ -5233,16 +5246,16 @@ class Service:
         self._stop = False
         self._service_cv = threading.Condition()
 
+        # Validate with raise, not assert, as ServiceClient does: `python -O` strips asserts, after
+        # which a missing service_name would surface as a TypeError from the concatenation below.
         if request_topic_name is None:
-            assert (
-                service_name is not None
-            ), "Either of request_topic_name or service_name are required"
+            if service_name is None:
+                raise ValueError("Either of request_topic_name or service_name are required")
             request_topic_name = _request_prefix + service_name + _request_suffix
 
         if response_topic_name is None:
-            assert (
-                service_name is not None
-            ), "Either of response_topic_name or service_name are required"
+            if service_name is None:
+                raise ValueError("Either of response_topic_name or service_name are required")
             response_topic_name = _response_prefix + service_name + _response_suffix
 
         self._ready_responses = []
