@@ -1934,33 +1934,6 @@ def _linux_dynamic_port_range() -> "Optional[Tuple[int, int]]":
     return None
 
 
-def _dynamic_port_range_start() -> int:
-    """Where this OS's dynamic (ephemeral) port range begins -- the ports it hands out to any
-    socket that binds without asking for one, and on Windows also the ones Hyper-V / WinNAT
-    reserve. The IANA range from 49152 on Windows and macOS; on Linux a sysctl
-    (net.ipv4.ip_local_port_range, 32768 by default), read here so a host that tuned it is
-    judged by what it actually does."""
-    if sys.platform in ("win32", "darwin"):
-        return _IANA_DYNAMIC_PORT_START
-    port_range = _linux_dynamic_port_range()
-    return port_range[0] if port_range is not None else _LINUX_DEFAULT_PORT_RANGE_START
-
-
-def _dynamic_port_range_end() -> int:
-    """The LAST port of this OS's dynamic range.
-
-    Read as well as the start, because the range has a top and Linux's default one does not
-    reach 65535: /proc/sys/net/ipv4/ip_local_port_range is "32768 60999" on a stock host, so
-    treating the range as "the start and up" warned about every domain from 215 to 231 --
-    whose ports sit ENTIRELY ABOVE the ephemeral range and are therefore the safest a 16-bit
-    port can be. A warning that is factually wrong about the host it is describing is worse
-    than none. Windows and macOS genuinely do run to 65535."""
-    if sys.platform in ("win32", "darwin"):
-        return _HIGHEST_PORT
-    port_range = _linux_dynamic_port_range()
-    return port_range[1] if port_range is not None else _HIGHEST_PORT
-
-
 def _highest_domain_below_dynamic_ports(range_start: int) -> int:
     """The highest DDS domain whose UDP ports all stay below this OS's dynamic port range:
     100 on Linux with the default range, 166 on Windows and macOS.
@@ -1984,10 +1957,9 @@ def _warn_if_domain_ports_in_dynamic_range(domain_id: int) -> None:
     advice is cross-platform on purpose -- 100 is the Linux limit and holds everywhere -- so a
     domain chosen on one OS keeps working on the others. Skipped when even domain 0 is inside
     the range: then no domain choice helps and the advice would be wrong."""
-    # ONE reading for both ends, as dynamic_port_range() does in C++. Calling the two
-    # accessors here would read the sysctl twice, and a rewrite between them could hand this a
-    # start from the file and an end from the fallback -- a range the host never had. The two
-    # accessors stay for callers that genuinely want one end.
+    # ONE reading for both ends, as dynamic_port_range() does in C++. Reading each end on its
+    # own would read the sysctl twice, and a rewrite between them could hand this a start from
+    # the file and an end from the fallback -- a range the host never had.
     port_range = _linux_dynamic_port_range() if sys.platform not in ("win32", "darwin") else None
     if port_range is not None:
         range_start, range_end = port_range
