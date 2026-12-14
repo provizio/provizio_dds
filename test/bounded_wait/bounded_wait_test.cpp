@@ -189,7 +189,7 @@ namespace
         std::thread setter{[&] {
             std::this_thread::sleep_for(hold);
             {
-                const std::lock_guard<std::mutex> lock{mutex};
+                const std::scoped_lock lock{mutex};
                 ready = true;
             }
             condition.notify_all();
@@ -244,7 +244,7 @@ namespace
         std::thread setter{[&] {
             std::this_thread::sleep_for(hold);
             {
-                const std::lock_guard<std::mutex> lock{mutex};
+                const std::scoped_lock lock{mutex};
                 ready = true;
             }
             condition.notify_all();

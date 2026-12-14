@@ -54,7 +54,7 @@ namespace
         const double frac) noexcept
     {
         using provizio::dds::accumulation::quaternion_wxyz;
-        double dot = q_a.w * q_b.w + q_a.x * q_b.x + q_a.y * q_b.y + q_a.z * q_b.z;
+        double dot = (q_a.w * q_b.w) + (q_a.x * q_b.x) + (q_a.y * q_b.y) + (q_a.z * q_b.z);
         if (dot < 0.0)
         {
             // Take the short way around
@@ -65,10 +65,7 @@ namespace
             dot = -dot;
         }
         // Clamp for numerical safety before acos
-        if (dot > 1.0)
-        {
-            dot = 1.0;
-        }
+        dot = std::min(dot, 1.0);
         const double theta = std::acos(dot);
         const double sin_theta = std::sin(theta);
         // Below this sin(theta) the quaternions are treated as parallel and slerp degrades to normalized lerp
@@ -86,13 +83,13 @@ namespace
             weight_a = 1.0 - frac;
             weight_b = frac;
         }
-        const double result_w = weight_a * q_a.w + weight_b * q_b.w;
-        const double result_x = weight_a * q_a.x + weight_b * q_b.x;
-        const double result_y = weight_a * q_a.y + weight_b * q_b.y;
-        const double result_z = weight_a * q_a.z + weight_b * q_b.z;
+        const double result_w = (weight_a * q_a.w) + (weight_b * q_b.w);
+        const double result_x = (weight_a * q_a.x) + (weight_b * q_b.x);
+        const double result_y = (weight_a * q_a.y) + (weight_b * q_b.y);
+        const double result_z = (weight_a * q_a.z) + (weight_b * q_b.z);
         // Normalize the result
         const double norm =
-            std::sqrt(result_w * result_w + result_x * result_x + result_y * result_y + result_z * result_z);
+            std::sqrt((result_w * result_w) + (result_x * result_x) + (result_y * result_y) + (result_z * result_z));
         // Below this norm the result is degenerate and slerp falls back to the identity quaternion
         constexpr double quaternion_norm_epsilon = 1e-12;
         if (norm > quaternion_norm_epsilon)
@@ -114,9 +111,9 @@ namespace
         const double frac = (t_b > t_a) ? std::max(0.0, std::min(1.0, (target_time - t_a) / (t_b - t_a))) : 0.0;
         const auto pos_a = pose_a.translation();
         const auto pos_b = pose_b.translation();
-        const std::array<double, 3> pos{pos_a[0] + frac * (pos_b[0] - pos_a[0]),
-                                        pos_a[1] + frac * (pos_b[1] - pos_a[1]),
-                                        pos_a[2] + frac * (pos_b[2] - pos_a[2])};
+        const std::array<double, 3> pos{pos_a[0] + (frac * (pos_b[0] - pos_a[0])),
+                                        pos_a[1] + (frac * (pos_b[1] - pos_a[1])),
+                                        pos_a[2] + (frac * (pos_b[2] - pos_a[2]))};
         const auto rot = slerp_quaternion(pose_a.rotation(), pose_b.rotation(), frac);
         return rigid_transform{pos, rot};
     }
@@ -418,7 +415,7 @@ namespace provizio::dds::accumulation
     {
         std::size_t released_count = 0;
         {
-            const std::lock_guard<std::mutex> lock{mutex};
+            const std::scoped_lock lock{mutex};
             if (!latest_ego_localization)
             {
                 // No localization yet: skip until there is localization info
@@ -440,7 +437,7 @@ namespace provizio::dds::accumulation
             {
                 // Buffer the cloud; flush releases it once its covering localization arrives (or on timeout)
                 const double now = options.time_source();
-                const double header_s = cloud.header().stamp().sec() + cloud.header().stamp().nanosec() * 1e-9;
+                const double header_s = cloud.header().stamp().sec() + (cloud.header().stamp().nanosec() * 1e-9);
                 timesync_buffer.push_back(
                     {frame_id, point_cloud2::read_radar_points(cloud), radar_extrinsics, header_s, now});
                 released_count = flush_timesync_buffer(now);
@@ -474,7 +471,7 @@ namespace provizio::dds::accumulation
 
     void dds_point_clouds_accumulator::on_extrinsics_message(const geometry_msgs::msg::TransformStamped &transform)
     {
-        const std::lock_guard<std::mutex> lock{mutex};
+        const std::scoped_lock lock{mutex};
         const std::string &frame_id = transform.child_frame_id();
         const auto &translation = transform.transform().translation();
         const auto &rotation = transform.transform().rotation();
@@ -491,7 +488,7 @@ namespace provizio::dds::accumulation
     {
         std::size_t released_count = 0;
         {
-            const std::lock_guard<std::mutex> lock{mutex};
+            const std::scoped_lock lock{mutex};
 
             // Multiple odometry sources can share one topic; the desired one is selected by its child_frame_id
             // (the moving frame the odometry describes). Drop any fix from a different frame than the configured
@@ -522,7 +519,7 @@ namespace provizio::dds::accumulation
             // Under timesync: compute the message's header time up front so the staleness guard runs
             // before any state is mutated. The same header_s is reused in the filter-update block below.
             const double header_s = (options.timesync_max_delay_seconds > 0.0)
-                                        ? odometry.header().stamp().sec() + odometry.header().stamp().nanosec() * 1e-9
+                                        ? odometry.header().stamp().sec() + (odometry.header().stamp().nanosec() * 1e-9)
                                         : 0.0;
             if (options.timesync_max_delay_seconds > 0.0 && latest_fix && header_s < latest_fix->header_seconds)
             {
@@ -570,7 +567,7 @@ namespace provizio::dds::accumulation
     {
         std::size_t released_count = 0;
         {
-            const std::lock_guard<std::mutex> lock{mutex};
+            const std::scoped_lock lock{mutex};
 
             // Reject a garbage fix (e.g. a GPS sample emitted before fix-lock) BEFORE anything else: a NaN
             // fix must never learn/lock localization_frame_id — that would drop every later valid fix from the
@@ -596,7 +593,7 @@ namespace provizio::dds::accumulation
             // Under timesync: compute the message's header time up front so the staleness guard runs
             // before any state is mutated. The same header_s is reused in the filter-update block below.
             const double header_s = (options.timesync_max_delay_seconds > 0.0)
-                                        ? fix.header().stamp().sec() + fix.header().stamp().nanosec() * 1e-9
+                                        ? fix.header().stamp().sec() + (fix.header().stamp().nanosec() * 1e-9)
                                         : 0.0;
             if (options.timesync_max_delay_seconds > 0.0 && latest_fix && header_s < latest_fix->header_seconds)
             {
@@ -748,7 +745,7 @@ namespace provizio::dds::accumulation
         const double moved_east = current_ego_enu_position[0] - past_position[0];
         const double moved_north = current_ego_enu_position[1] - past_position[1];  // up ignored
 
-        if (moved_east * moved_east + moved_north * moved_north > moved_far_enough_squared)
+        if ((moved_east * moved_east) + (moved_north * moved_north) > moved_far_enough_squared)
         {
             // Moved far enough to estimate orientation
             last_yaw = std::atan2(moved_north, moved_east);
@@ -822,7 +819,7 @@ namespace provizio::dds::accumulation
         // nothing accumulated is lost.
         if (localization_filter)
         {
-            localization_filter->reset();
+            (*localization_filter).reset();  // the filter's own reset(), not the unique_ptr's
         }
         positions_history.clear();
         last_yaw = 0;

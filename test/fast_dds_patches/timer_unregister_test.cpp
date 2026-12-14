@@ -123,7 +123,7 @@ int main()
     bool fired = false;
     auto survivor = std::make_unique<TimedEventImpl>(
         [&]() {
-            const std::lock_guard<std::mutex> lock{mutex};
+            const std::scoped_lock lock{mutex};
             fired = true;
             fired_cv.notify_all();
             return false;

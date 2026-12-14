@@ -33,7 +33,7 @@ namespace provizio::dds
 
     topic::~topic()
     {
-        const std::lock_guard<std::mutex> lock{*registered_topics_mutex};
+        const std::scoped_lock lock{*registered_topics_mutex};
         if (participant != nullptr)
         {
             participant->delete_topic(the_topic);

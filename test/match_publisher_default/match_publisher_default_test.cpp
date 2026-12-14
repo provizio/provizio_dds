@@ -96,13 +96,13 @@ namespace
         const std::shared_ptr<provizio::dds::domain_participant> &participant, const std::string &topic_name,
         receiver &sink)
     {
-        return provizio::dds::make_subscriber<string_pub_sub_type>(
-            participant, topic_name, [&sink](const std_msgs::msg::String &message) {
-                const std::lock_guard<std::mutex> lock{sink.mutex};
-                sink.last_message = message.data();
-                sink.received_total.fetch_add(1);
-                sink.cv.notify_all();
-            });
+        return provizio::dds::make_subscriber<string_pub_sub_type>(participant, topic_name,
+                                                                   [&sink](const std_msgs::msg::String &message) {
+                                                                       const std::scoped_lock lock{sink.mutex};
+                                                                       sink.last_message = message.data();
+                                                                       sink.received_total.fetch_add(1);
+                                                                       sink.cv.notify_all();
+                                                                   });
     }
 
     // Make a subscriber with an EXPLICIT reliability override (eager reader).
@@ -113,7 +113,7 @@ namespace
         return provizio::dds::make_subscriber<string_pub_sub_type>(
             participant, topic_name,
             [&sink](const std_msgs::msg::String &message) {
-                const std::lock_guard<std::mutex> lock{sink.mutex};
+                const std::scoped_lock lock{sink.mutex};
                 sink.last_message = message.data();
                 sink.received_total.fetch_add(1);
                 sink.cv.notify_all();
@@ -424,7 +424,7 @@ namespace
                 {
                     return;
                 }
-                const std::lock_guard<std::mutex> lock{events_mutex};
+                const std::scoped_lock lock{events_mutex};
                 writer_events.push_back({reliability, discovered});
                 events_cv.notify_all();
             },

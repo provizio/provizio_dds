@@ -63,7 +63,7 @@ namespace
         // Forgets every error recorded so far.
         void reset()
         {
-            const std::lock_guard<std::mutex> lock{mutex_};
+            const std::scoped_lock lock{mutex_};
             error_count_ = 0;
             last_error_.clear();
         }
@@ -71,7 +71,7 @@ namespace
         // Records one ERROR-level message.
         void record_error(std::string_view message)
         {
-            const std::lock_guard<std::mutex> lock{mutex_};
+            const std::scoped_lock lock{mutex_};
             ++error_count_;
             last_error_.assign(message);
         }
@@ -79,14 +79,14 @@ namespace
         // The number of ERROR-level messages recorded since the last reset().
         int errors()
         {
-            const std::lock_guard<std::mutex> lock{mutex_};
+            const std::scoped_lock lock{mutex_};
             return error_count_;
         }
 
         // The most recent ERROR-level message recorded since the last reset(); empty if there is none.
         std::string last()
         {
-            const std::lock_guard<std::mutex> lock{mutex_};
+            const std::scoped_lock lock{mutex_};
             return last_error_;
         }
 

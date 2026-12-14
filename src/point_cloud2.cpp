@@ -78,7 +78,7 @@ namespace provizio::dds::point_cloud2
             // uint64_t arithmetic so the capacity check is correct even on 32-bit platforms, where size_t is
             // 32-bit and scalar_size * count could otherwise wrap before the comparison below.
             const std::uint64_t next_offset =
-                static_cast<std::uint64_t>(offset) + static_cast<std::uint64_t>(scalar_size) * description.count;
+                static_cast<std::uint64_t>(offset) + (static_cast<std::uint64_t>(scalar_size) * description.count);
             if (next_offset > std::numeric_limits<std::uint32_t>::max())
             {
                 throw std::invalid_argument{
@@ -137,7 +137,7 @@ namespace provizio::dds::point_cloud2
                     throw std::invalid_argument{"point_cloud2: field \"" + field.name() + "\" has count 0"};
                 }
                 step = std::max(step, static_cast<std::uint64_t>(field.offset()) +
-                                          static_cast<std::uint64_t>(scalar_size) * field.count());
+                                          (static_cast<std::uint64_t>(scalar_size) * field.count()));
             }
             if (step > std::numeric_limits<std::uint32_t>::max())
             {

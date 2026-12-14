@@ -68,7 +68,7 @@ namespace
         log_capture()
         {
             previous = provizio::dds::set_log_callback([this](provizio::dds::log_level, std::string_view message) {
-                const std::lock_guard<std::mutex> lock{mutex};
+                const std::scoped_lock lock{mutex};
                 messages.emplace_back(message);
             });
         }
@@ -83,7 +83,7 @@ namespace
 
         std::size_t count_containing(const std::string_view needle) const
         {
-            const std::lock_guard<std::mutex> lock{mutex};
+            const std::scoped_lock lock{mutex};
             std::size_t found = 0;
             for (const auto &message : messages)
             {

@@ -799,7 +799,7 @@ namespace provizio::dds
 
             void set_callback(callback_type new_callback, endpoint_kind new_kinds)
             {
-                const std::lock_guard<std::mutex> lock{callback_mutex};
+                const std::scoped_lock lock{callback_mutex};
                 callback = std::move(new_callback);
                 active_kinds = new_kinds;
             }
@@ -914,7 +914,7 @@ namespace provizio::dds
                     callback_type local_callback;
                     endpoint_kind local_kinds{endpoint_kind::data_writer};
                     {
-                        const std::lock_guard<std::mutex> lock{callback_mutex};
+                        const std::scoped_lock lock{callback_mutex};
                         local_callback = callback;
                         local_kinds = active_kinds;
                     }
@@ -1077,7 +1077,7 @@ namespace provizio::dds
 
         const auto [range_start, range_end] = dynamic_port_range();
         const std::uint64_t domain_first_port =
-            static_cast<std::uint64_t>(rtps_port_base) + static_cast<std::uint64_t>(rtps_domain_gain) * domain_id;
+            static_cast<std::uint64_t>(rtps_port_base) + (static_cast<std::uint64_t>(rtps_domain_gain) * domain_id);
         const std::uint64_t domain_last_port = domain_first_port + rtps_domain_gain - 1;
         // 64-bit throughout, so a domain id large enough to overflow the 32-bit product does not
         // wrap into a plausible-looking port pair in the message below.
@@ -2054,7 +2054,7 @@ namespace provizio::dds
 
     void domain_participant::stash_vpn_blocklist_log(const log_level level, std::string message)
     {
-        const std::lock_guard<std::mutex> lock{pending_vpn_blocklist_log_mutex};
+        const std::scoped_lock lock{pending_vpn_blocklist_log_mutex};
         pending_vpn_blocklist_logs.emplace_back(level, std::move(message));
     }
 
@@ -2074,7 +2074,7 @@ namespace provizio::dds
         // participant owns underneath arbitrary user code.
         std::vector<std::pair<log_level, std::string>> messages;
         {
-            const std::lock_guard<std::mutex> lock{pending_vpn_blocklist_log_mutex};
+            const std::scoped_lock lock{pending_vpn_blocklist_log_mutex};
             if (pending_vpn_blocklist_logs.empty())
             {
                 return;
@@ -2177,7 +2177,7 @@ namespace provizio::dds
         // stable for the (un)install set_listener call. The reset path takes it
         // exclusive, so an in-flight reset will simply finish first.
         const std::shared_lock<std::shared_mutex> reset_lock{reset_mutex};
-        const std::lock_guard<std::mutex> listener_lock{discovery_listener_mutex};
+        const std::scoped_lock listener_lock{discovery_listener_mutex};
 
         if (!callback)
         {
@@ -2224,13 +2224,13 @@ namespace provizio::dds
 
     bool domain_participant::is_known_type(const std::string &type_name) const
     {
-        const std::lock_guard<std::mutex> lock{registered_types_mutex};
+        const std::scoped_lock lock{registered_types_mutex};
         return registered_types.find(type_name) != registered_types.end();
     }
 
     std::vector<std::string> domain_participant::known_types() const
     {
-        const std::lock_guard<std::mutex> lock{registered_types_mutex};
+        const std::scoped_lock lock{registered_types_mutex};
         std::vector<std::string> names;
         names.reserve(registered_types.size());
         for (const auto &entry : registered_types)
@@ -2321,7 +2321,7 @@ namespace provizio::dds
         {
             // Make sure neither of registered topic handles that are still alive won't try to unregister themselves
             // on destruction
-            const std::lock_guard<std::mutex> lock{*registered_topics_mutex};
+            const std::scoped_lock lock{*registered_topics_mutex};
             for (auto &topic_pair : registered_topics)
             {
                 auto handle = topic_pair.second.lock();
@@ -2356,7 +2356,7 @@ namespace provizio::dds
         // Caller already holds reset_mutex (shared or exclusive). Only
         // registered_topics_mutex is needed here to serialize the map mutation
         // and the Fast-DDS create_topic call against other registrations.
-        const std::lock_guard<std::mutex> lock{*registered_topics_mutex};
+        const std::scoped_lock lock{*registered_topics_mutex};
 
         if (participant == nullptr)
         {
@@ -2418,7 +2418,7 @@ namespace provizio::dds
         // registration_mutex for the whole body guarantees that
         // trigger_network_recovery_reset cannot observe an "endpoint in the
         // registry but state unbuilt" intermediate state.
-        const std::lock_guard<std::mutex> reg_lock{registration_mutex};
+        const std::scoped_lock reg_lock{registration_mutex};
         // Shared lifecycle lock keeps `participant` stable while we build state.
         // No recursive lock issue: this is the only place register_endpoint
         // acquires reset_mutex, and the build call below does not re-acquire it.
@@ -2441,7 +2441,7 @@ namespace provizio::dds
         // in the reset path.
         endpoint->on_new_participant_started(*participant);
 
-        const std::lock_guard<std::mutex> endpoints_lock{endpoints_mutex};
+        const std::scoped_lock endpoints_lock{endpoints_mutex};
         // Garbage-collect expired entries inline.
         endpoints.erase(
             std::remove_if(endpoints.begin(), endpoints.end(),
@@ -2452,7 +2452,7 @@ namespace provizio::dds
 
     void domain_participant::deregister_endpoint(const detail::resettable_endpoint *endpoint)
     {
-        const std::lock_guard<std::mutex> lock{endpoints_mutex};
+        const std::scoped_lock lock{endpoints_mutex};
         endpoints.erase(std::remove_if(endpoints.begin(), endpoints.end(),
                                        [endpoint](const std::weak_ptr<detail::resettable_endpoint> &weak) {
                                            auto strong = weak.lock();
@@ -2478,7 +2478,7 @@ namespace provizio::dds
         // build thread (run_deferred_build) never holds deferred_mutex while taking
         // reset_mutex, so there is no inversion (see the lock-order note on the members
         // in domain_participant.h).
-        const std::lock_guard<std::mutex> lock{deferred_mutex};
+        const std::scoped_lock lock{deferred_mutex};
 
         // Park a NON-owning back-reference BEFORE dispatching, even when a writer was already
         // discovered. Parking is what lets a FAILED build (e.g. create_datareader returns null
@@ -2523,7 +2523,7 @@ namespace provizio::dds
         // handle, so once this returns the discovery thread can no longer dispatch the
         // dying subscriber. A handle that was already dispatched (and thus already erased)
         // is simply not found — harmless.
-        const std::lock_guard<std::mutex> lock{deferred_mutex};
+        const std::scoped_lock lock{deferred_mutex};
         auto range = deferred_subscribers.equal_range(topic_name);
         for (auto it = range.first; it != range.second;)
         {
@@ -2547,7 +2547,7 @@ namespace provizio::dds
         // thread). Holding deferred_mutex across the dispatch keeps each parked raw
         // pointer valid: ~subscriber_handle takes the same mutex to deregister, so it
         // cannot free a handle mid-dispatch.
-        const std::lock_guard<std::mutex> lock{deferred_mutex};
+        const std::scoped_lock lock{deferred_mutex};
 
         // Match-first: the FIRST writer to appear on an otherwise-writer-less topic fixes the
         // adopted reliability; while it (and others of its kind) remain a later heterogeneous
@@ -2585,7 +2585,7 @@ namespace provizio::dds
                                                const eprosima::fastdds::dds::ReliabilityQosPolicyKind reliability)
     {
         // Runs on the Fast-DDS discovery thread; only touches deferred_mutex-guarded state.
-        const std::lock_guard<std::mutex> lock{deferred_mutex};
+        const std::scoped_lock lock{deferred_mutex};
 
         const auto state_it = discovered_writer_reliability.find(topic_name);
         if (state_it == discovered_writer_reliability.end())
@@ -2649,7 +2649,7 @@ namespace provizio::dds
         // before tearing down — so `handle` is valid for the whole of this call.
         try
         {
-            const std::lock_guard<std::mutex> reg_lock{registration_mutex};
+            const std::scoped_lock reg_lock{registration_mutex};
             const std::unique_lock<std::shared_mutex> reset_lock{reset_mutex};
             if (participant != nullptr)
             {
@@ -2706,11 +2706,11 @@ namespace provizio::dds
             // and rebuilding the participant — so we never have to worry about
             // "endpoint exists but state is built against the old participant we just
             // destroyed".
-            const std::lock_guard<std::mutex> reg_lock{registration_mutex};
+            const std::scoped_lock reg_lock{registration_mutex};
 
             // Phase 1: snapshot the registered endpoints.
             {
-                const std::lock_guard<std::mutex> lock{endpoints_mutex};
+                const std::scoped_lock lock{endpoints_mutex};
                 live_endpoints.reserve(endpoints.size());
                 for (const auto &weak : endpoints)
                 {
@@ -2770,7 +2770,7 @@ namespace provizio::dds
                 // both that map and any still-strong topic references before destroying
                 // the participant.
                 {
-                    const std::lock_guard<std::mutex> lock{*registered_topics_mutex};
+                    const std::scoped_lock lock{*registered_topics_mutex};
                     for (auto &topic_pair : registered_topics)
                     {
                         auto handle = topic_pair.second.lock();
@@ -2809,7 +2809,7 @@ namespace provizio::dds
             // race the clear; deferred_mutex is a leaf taken after the registration + reset locks
             // we already hold.
             {
-                const std::lock_guard<std::mutex> deferred_lock{deferred_mutex};
+                const std::scoped_lock deferred_lock{deferred_mutex};
                 discovered_writer_reliability.clear();
             }
 
@@ -2864,7 +2864,7 @@ namespace provizio::dds
             // otherwise surface only later as an opaque "create_datawriter
             // returned nullptr" when an endpoint tries to use the type.
             {
-                const std::lock_guard<std::mutex> lock{registered_types_mutex};
+                const std::scoped_lock lock{registered_types_mutex};
                 for (auto &type_pair : registered_types)
                 {
                     if (participant->register_type(type_pair.second) != RETCODE_OK)

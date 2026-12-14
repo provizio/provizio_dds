@@ -68,7 +68,7 @@ namespace eprosima
     {
       public:
         static bool update_interfaces();
-#if !defined(_WIN32)
+#ifndef _WIN32
         static bool cached_interfaces_;
         static std::vector<eprosima::fastdds::rtps::IPFinder::info_IP> interfaces_;
         static std::mutex interfaces_mtx_;
@@ -92,7 +92,7 @@ namespace
         {
             previous =
                 provizio::dds::set_log_callback([this](provizio::dds::log_level level, std::string_view message) {
-                    const std::lock_guard<std::mutex> lock{mutex};
+                    const std::scoped_lock lock{mutex};
                     entries.push_back({level, std::string{message}});
                 });
         }
@@ -107,7 +107,7 @@ namespace
 
         std::vector<captured_log> snapshot() const
         {
-            const std::lock_guard<std::mutex> lock{mutex};
+            const std::scoped_lock lock{mutex};
             return entries;
         }
 
@@ -390,16 +390,16 @@ namespace
             [&errors, &errors_mutex](const provizio::dds::log_level level, const std::string_view message) {
                 if (level == provizio::dds::log_level::error)
                 {
-                    const std::lock_guard<std::mutex> lock{errors_mutex};
+                    const std::scoped_lock lock{errors_mutex};
                     errors.emplace_back(message);
                 }
             });
         const auto reported = [&errors, &errors_mutex] {
-            const std::lock_guard<std::mutex> lock{errors_mutex};
+            const std::scoped_lock lock{errors_mutex};
             return errors.size();
         };
         const auto clear = [&errors, &errors_mutex] {
-            const std::lock_guard<std::mutex> lock{errors_mutex};
+            const std::scoped_lock lock{errors_mutex};
             errors.clear();
         };
 
@@ -617,7 +617,7 @@ namespace
 
         fixture.subscriber = provizio::dds::make_subscriber<std_msgs::msg::StringPubSubType>(
             fixture.participant, topic_name, [&fixture](const std_msgs::msg::String &message) {
-                const std::lock_guard<std::mutex> lock{fixture.mutex};
+                const std::scoped_lock lock{fixture.mutex};
                 fixture.last_message = message.data();
                 fixture.received_total.fetch_add(1);
                 fixture.cv.notify_all();
@@ -1186,7 +1186,7 @@ namespace
                 forwarded.data(message.data());
                 echo_publisher->publish(forwarded);
 
-                const std::lock_guard<std::mutex> lock{fixture.mutex};
+                const std::scoped_lock lock{fixture.mutex};
                 fixture.last_message = message.data();
                 fixture.received_total.fetch_add(1);
                 fixture.cv.notify_all();
@@ -1282,7 +1282,7 @@ namespace
 
         fixture.subscriber = provizio::dds::make_subscriber<std_msgs::msg::StringPubSubType>(
             fixture.participant, topic_name, [&fixture](const std_msgs::msg::String &message) {
-                const std::lock_guard<std::mutex> lock{fixture.mutex};
+                const std::scoped_lock lock{fixture.mutex};
                 fixture.last_message = message.data();
                 fixture.received_total.fetch_add(1);
                 fixture.cv.notify_all();
@@ -1468,7 +1468,7 @@ namespace
         pub_sub_fixture fixture;
         fixture.participant = provizio::dds::make_domain_participant(0, provizio::dds::network_recovery_mode::on);
 
-#if !defined(_WIN32)
+#ifndef _WIN32
         // Capture the real interface set as the ground truth. Forced fresh
         // lookup (third arg true) so we bypass the cache we're about to
         // tamper with.
@@ -1485,7 +1485,7 @@ namespace
         // stays true so the cache-aware read path keeps using our emptied
         // vector rather than falling back to a fresh lookup.
         {
-            const std::lock_guard<std::mutex> lock{eprosima::SystemInfo::interfaces_mtx_};
+            const std::scoped_lock lock{eprosima::SystemInfo::interfaces_mtx_};
             eprosima::SystemInfo::interfaces_.clear();
             eprosima::SystemInfo::cached_interfaces_ = true;
         }
@@ -1499,7 +1499,7 @@ namespace
         // The cache must now reflect the real host interfaces again.
         std::vector<eprosima::fastdds::rtps::IPFinder::info_IP> cache_after_reset;
         {
-            const std::lock_guard<std::mutex> lock{eprosima::SystemInfo::interfaces_mtx_};
+            const std::scoped_lock lock{eprosima::SystemInfo::interfaces_mtx_};
             cache_after_reset = eprosima::SystemInfo::interfaces_;
         }
         passed &= EXPECT(!cache_after_reset.empty());
@@ -1854,7 +1854,7 @@ namespace
         fixture.participant = provizio::dds::make_domain_participant(0, provizio::dds::network_recovery_mode::on);
         fixture.subscriber = provizio::dds::make_subscriber<std_msgs::msg::StringPubSubType>(
             fixture.participant, topic_name, [&fixture](const std_msgs::msg::String &message) {
-                const std::lock_guard<std::mutex> lock{fixture.mutex};
+                const std::scoped_lock lock{fixture.mutex};
                 fixture.last_message = message.data();
                 fixture.received_total.fetch_add(1);
                 fixture.cv.notify_all();

@@ -781,7 +781,7 @@ namespace
 
         check(accumulated.size() == 1, "rotation_and_move_simple_no_extrinsics: size");
         const double expected_x = -2;
-        const double expected_y = 1 + 10 * std::sqrt(2.0);
+        const double expected_y = 1 + (10 * std::sqrt(2.0));
         const double expected_z = 3;
         check_near(accumulated[0].position[0], expected_x, default_precision,
                    "rotation_and_move_simple_no_extrinsics: x");
@@ -807,7 +807,7 @@ namespace
 
         check(accumulated.size() == 1, "rotation_and_move_simple_with_extrinsics: size");
         const double expected_x = -2;
-        const double expected_y = 1 + 10 * std::sqrt(2.0);
+        const double expected_y = 1 + (10 * std::sqrt(2.0));
         const double expected_z = 3;
         check_near(accumulated[0].position[0], expected_x, default_precision,
                    "rotation_and_move_simple_with_extrinsics: x");
@@ -1519,8 +1519,8 @@ namespace
                                               const double offset_north_m)
     {
         constexpr double earth_radius = 6378137.0;
-        const double out_lat = lat + (offset_north_m / earth_radius) * (180.0 / pi);
-        const double out_lon = lon + (offset_east_m / earth_radius) * (180.0 / pi) / std::cos(lat * pi / 180.0);
+        const double out_lat = lat + ((offset_north_m / earth_radius) * (180.0 / pi));
+        const double out_lon = lon + ((offset_east_m / earth_radius) * (180.0 / pi) / std::cos(lat * pi / 180.0));
         return {out_lat, out_lon};
     }
 
@@ -1646,7 +1646,7 @@ namespace
         options.on_point_cloud = [&](acc::dds_point_clouds_accumulator &callback_accumulator) {
             const auto count = callback_accumulator.get_points_local_frame_relative().size();
             {
-                const std::lock_guard<std::mutex> lock{callback_mutex};
+                const std::scoped_lock lock{callback_mutex};
                 callback_fired = true;
                 num_accumulated = count;
             }
@@ -1658,7 +1658,7 @@ namespace
             publishers_participant, pointcloud2_topic, provizio::dds::RELIABLE_RELIABILITY_QOS);
         wait_until_matched(pc2_publisher);
         {
-            const std::lock_guard<std::mutex> lock{callback_mutex};
+            const std::scoped_lock lock{callback_mutex};
             check(!callback_fired, "dds_on_pc2_callback: callback fired before anything was published");
         }
 

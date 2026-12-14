@@ -100,7 +100,7 @@ namespace
     // last participant was created before any interface had carrier
     void forget_interfaces()
     {
-        const std::lock_guard<std::mutex> lock{eprosima::SystemInfo::interfaces_mtx_};
+        const std::scoped_lock lock{eprosima::SystemInfo::interfaces_mtx_};
         eprosima::SystemInfo::interfaces_.clear();
         eprosima::SystemInfo::cached_interfaces_ = true;
     }
@@ -108,7 +108,7 @@ namespace
     // Whether the list holds anything, which after forget_interfaces() means it was refreshed since
     bool interfaces_listed()
     {
-        const std::lock_guard<std::mutex> lock{eprosima::SystemInfo::interfaces_mtx_};
+        const std::scoped_lock lock{eprosima::SystemInfo::interfaces_mtx_};
         return !eprosima::SystemInfo::interfaces_.empty();
     }
 

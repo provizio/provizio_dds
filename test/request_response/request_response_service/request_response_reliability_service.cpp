@@ -113,7 +113,7 @@ int main(int argc, char *argv[])
             std_msgs::msg::Int32 response;
             response.data(expected_value);
 
-            const std::lock_guard<std::mutex> lock{mutex};
+            const std::scoped_lock lock{mutex};
 
             requests_processed = (num_iterations <= 1);
             if (value != expected_value)

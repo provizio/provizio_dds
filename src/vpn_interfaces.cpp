@@ -422,7 +422,7 @@ namespace provizio::dds::detail
                            [&lowered](const std::string_view prefix) { return starts_with(lowered, prefix); });
     }
 
-#if defined(__linux__)
+#ifdef __linux__
     bool is_vpn_interface_kind(std::string_view kind)
     {
         if (kind.empty())
@@ -472,7 +472,7 @@ namespace provizio::dds::detail
         // different machines, and on Windows the identity compared is an adapter's
         // friendly name or description rather than a device name.
         {
-            const std::lock_guard<std::mutex> lock{matched_override_names_mutex()};
+            const std::scoped_lock lock{matched_override_names_mutex()};
             matched_override_names().insert(lowered);
         }
         return false;
@@ -488,7 +488,7 @@ namespace provizio::dds::detail
 
         std::vector<std::string> unmatched;
         {
-            const std::lock_guard<std::mutex> lock{matched_override_names_mutex()};
+            const std::scoped_lock lock{matched_override_names_mutex()};
             const auto &matched = matched_override_names();
             for (const auto &name : values.names)
             {
@@ -542,7 +542,7 @@ namespace provizio::dds::detail
         }
 
         {
-            const std::lock_guard<std::mutex> lock{forced_interface_count_mutex()};
+            const std::scoped_lock lock{forced_interface_count_mutex()};
             if (forced_allowed_enumeration_failure())
             {
                 // Checked BEFORE the substitution below, so a test can reach the failure
@@ -624,25 +624,25 @@ namespace provizio::dds::detail
 
     void force_allowed_interfaces_for_test(std::optional<std::vector<allowed_interface>> interfaces)
     {
-        const std::lock_guard<std::mutex> lock{forced_interface_count_mutex()};
+        const std::scoped_lock lock{forced_interface_count_mutex()};
         forced_interfaces() = std::move(interfaces);
     }
 
     void force_allowed_interfaces_enumeration_failure_for_test(const bool fail)
     {
-        const std::lock_guard<std::mutex> lock{forced_interface_count_mutex()};
+        const std::scoped_lock lock{forced_interface_count_mutex()};
         forced_allowed_enumeration_failure() = fail;
     }
 
     void force_vpn_blocklist_entries_for_test(std::optional<std::unordered_set<std::string>> entries)
     {
-        const std::lock_guard<std::mutex> lock{forced_blocklist_mutex()};
+        const std::scoped_lock lock{forced_blocklist_mutex()};
         forced_blocklist_entries() = std::move(entries);
     }
 
     void force_vpn_blocklist_enumeration_failure_for_test(const bool fail)
     {
-        const std::lock_guard<std::mutex> lock{forced_blocklist_mutex()};
+        const std::scoped_lock lock{forced_blocklist_mutex()};
         forced_blocklist_enumeration_failure() = fail;
     }
 
@@ -664,7 +664,7 @@ namespace provizio::dds::detail
         }
 
         {
-            const std::lock_guard<std::mutex> lock{forced_blocklist_mutex()};
+            const std::scoped_lock lock{forced_blocklist_mutex()};
             if (forced_blocklist_enumeration_failure())
             {
                 // Checked before the substitution, so a case can force a failure while a

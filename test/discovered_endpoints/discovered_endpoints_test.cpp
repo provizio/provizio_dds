@@ -154,7 +154,7 @@ namespace
                 return;
             }
             {
-                const std::lock_guard<std::mutex> lock{mutex};
+                const std::scoped_lock lock{mutex};
                 callback_entered = true;
             }
             condition.notify_all();
@@ -249,7 +249,7 @@ namespace
                 return;
             }
             {
-                const std::lock_guard<std::mutex> lock{mutex};
+                const std::scoped_lock lock{mutex};
                 callback_entered = true;
             }
             condition.notify_all();
@@ -340,7 +340,7 @@ namespace
                                                   bool discovered,
                                                   eprosima::fastdds::dds::ReliabilityQosPolicyKind /*reliability*/,
                                                   eprosima::fastdds::dds::DurabilityQosPolicyKind /*durability*/) {
-            const std::lock_guard<std::mutex> lock{mutex};
+            const std::scoped_lock lock{mutex};
             events.push_back({topic, type, kind, discovered});
             condition.notify_all();
         });
@@ -384,7 +384,7 @@ namespace
                 provizio::dds::endpoint_kind kind, bool discovered,
                 eprosima::fastdds::dds::ReliabilityQosPolicyKind /*reliability*/,
                 eprosima::fastdds::dds::DurabilityQosPolicyKind /*durability*/) {
-                const std::lock_guard<std::mutex> lock{mutex};
+                const std::scoped_lock lock{mutex};
                 events.push_back({topic, type, kind, discovered});
                 condition.notify_all();
             },
@@ -414,7 +414,7 @@ namespace
         }
 
         // Verify no writer event was delivered (we never asked for writers).
-        const std::lock_guard<std::mutex> lock{mutex};
+        const std::scoped_lock lock{mutex};
         const auto writer_fired = std::any_of(events.begin(), events.end(), [](const event &recorded_event) {
             return recorded_event.kind == provizio::dds::endpoint_kind::data_writer;
         });
@@ -449,7 +449,7 @@ namespace
                 provizio::dds::endpoint_kind kind, bool discovered,
                 eprosima::fastdds::dds::ReliabilityQosPolicyKind /*reliability*/,
                 eprosima::fastdds::dds::DurabilityQosPolicyKind /*durability*/) {
-                const std::lock_guard<std::mutex> lock{mutex};
+                const std::scoped_lock lock{mutex};
                 events.push_back({topic, type, kind, discovered});
                 condition.notify_all();
             });
@@ -607,7 +607,7 @@ namespace
                     return;
                 }
                 {
-                    const std::lock_guard<std::mutex> lock{mutex};
+                    const std::scoped_lock lock{mutex};
                     seen_participant = &observer;
                 }
                 condition.notify_all();
@@ -645,7 +645,7 @@ namespace
                                                   bool discovered,
                                                   eprosima::fastdds::dds::ReliabilityQosPolicyKind /*reliability*/,
                                                   eprosima::fastdds::dds::DurabilityQosPolicyKind /*durability*/) {
-            const std::lock_guard<std::mutex> lock{mutex};
+            const std::scoped_lock lock{mutex};
             events.push_back({topic, type, kind, discovered});
             condition.notify_all();
         });
@@ -670,7 +670,7 @@ namespace
 
         // Drain so we can clearly detect a post-reset re-discovery.
         {
-            const std::lock_guard<std::mutex> lock{mutex};
+            const std::scoped_lock lock{mutex};
             events.clear();
         }
 
@@ -721,7 +721,7 @@ namespace
                                                   bool discovered,
                                                   eprosima::fastdds::dds::ReliabilityQosPolicyKind /*reliability*/,
                                                   eprosima::fastdds::dds::DurabilityQosPolicyKind /*durability*/) {
-            const std::lock_guard<std::mutex> lock{mutex};
+            const std::scoped_lock lock{mutex};
             events_a.push_back({topic, type, kind, discovered});
             condition.notify_all();
         });
@@ -730,7 +730,7 @@ namespace
                                                   bool discovered,
                                                   eprosima::fastdds::dds::ReliabilityQosPolicyKind /*reliability*/,
                                                   eprosima::fastdds::dds::DurabilityQosPolicyKind /*durability*/) {
-            const std::lock_guard<std::mutex> lock{mutex};
+            const std::scoped_lock lock{mutex};
             events_c.push_back({topic, type, kind, discovered});
             condition.notify_all();
         });
@@ -755,7 +755,7 @@ namespace
         // Unregister participant_a and drain both sinks.
         participant_a->on_discovered_endpoint({});
         {
-            const std::lock_guard<std::mutex> lock{mutex};
+            const std::scoped_lock lock{mutex};
             events_a.clear();
             events_c.clear();
         }
@@ -776,7 +776,7 @@ namespace
             return 1;
         }
         {
-            const std::lock_guard<std::mutex> lock{mutex};
+            const std::scoped_lock lock{mutex};
             const auto participant_a_saw =
                 std::any_of(events_a.begin(), events_a.end(),
                             [&](const event &recorded_event) { return recorded_event.topic == topic2; });
@@ -793,7 +793,7 @@ namespace
                                                   bool discovered,
                                                   eprosima::fastdds::dds::ReliabilityQosPolicyKind /*reliability*/,
                                                   eprosima::fastdds::dds::DurabilityQosPolicyKind /*durability*/) {
-            const std::lock_guard<std::mutex> lock{mutex};
+            const std::scoped_lock lock{mutex};
             events_a.push_back({topic, type, kind, discovered});
             condition.notify_all();
         });

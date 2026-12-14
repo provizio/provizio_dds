@@ -112,8 +112,8 @@ namespace
             time_s += sample_period_s;
         }
         const auto roll_pitch_yaw = acc::math::euler_from_matrix(filter.predict(predict_time_s).matrix());
-        return check_near(std::atan2(std::sin(roll_pitch_yaw[2] - yaw_rate_rps * predict_time_s),
-                                     std::cos(roll_pitch_yaw[2] - yaw_rate_rps * predict_time_s)),
+        return check_near(std::atan2(std::sin(roll_pitch_yaw[2] - (yaw_rate_rps * predict_time_s)),
+                                     std::cos(roll_pitch_yaw[2] - (yaw_rate_rps * predict_time_s))),
                           0.0, yaw_tolerance_rad, "CV predict extrapolates yaw");
     }
 

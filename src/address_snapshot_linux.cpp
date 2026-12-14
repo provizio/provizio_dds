@@ -16,7 +16,7 @@
 #include "provizio/dds/detail/vpn_interfaces.h"
 #include "provizio/dds/logging.h"
 
-#if defined(__linux__)
+#ifdef __linux__
 
 #include "detail/env_utils.h"
 #include "detail/immortal.h"

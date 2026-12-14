@@ -35,7 +35,7 @@ set(LOOK_FOR_FAST_DDS FALSE CACHE BOOL "Try to find Fast-DDS installation, and o
 set(FOONATHAN_MEMORY_VENDOR_VERSION "v1.4.1" CACHE STRING "foonathan_memory_vendor git ref (upstream tag, mirrored by the provizio fork)")
 set(FAST_DDS_PYTHON_VERSION "v2.6.2.0" CACHE STRING "Fast-DDS-python git ref (upstream tag, mirrored by the provizio fork)")
 set(FAST_DDS_PYTHON_NUMERIC_VERSION "2.6.2" CACHE STRING "Fast-DDS-python numeric version (used for CMake project() VERSION); must match the upstream CMake project() VERSION at the FAST_DDS_PYTHON_VERSION ref (which may have fewer components than the git tag)")
-set(PROVIZIO_CODING_STANDARDS_VERSION "1.10.5" CACHE STRING "Provizio Coding Standards version")
+set(PROVIZIO_CODING_STANDARDS_VERSION "1.10.6" CACHE STRING "Provizio Coding Standards version")
 set(DISABLE_PROVIZIO_CODING_STANDARDS_CHECKS OFF CACHE BOOL "Disable all provizio/coding_standards checks")
 set(FORMAT_CMAKE_VERSION "1.7.3" CACHE STRING "Provizio Format.cmake version, without v prefix")
 set(ENABLE_TESTS OFF CACHE BOOL "Defines whether tests are built and enabled")

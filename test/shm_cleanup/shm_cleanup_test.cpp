@@ -149,9 +149,7 @@ namespace
 
     bool exists(const std::string &name)
     {
-        struct stat info
-        {
-        };
+        struct stat info = {};
         return ::lstat(shm_path(name).c_str(), &info) == 0;
     }
 
@@ -162,9 +160,7 @@ namespace
     // a different inode under the same name is provably a different file.
     ino_t inode_of(const std::string &name)
     {
-        struct stat info
-        {
-        };
+        struct stat info = {};
         if (::lstat(shm_path(name).c_str(), &info) != 0)
         {
             return 0;
@@ -493,9 +489,7 @@ namespace
             {
                 continue;
             }
-            struct stat info
-            {
-            };
+            struct stat info = {};
             if (::lstat(shm_path(name).c_str(), &info) != 0 || S_ISREG(info.st_mode) == 0 || info.st_size != 0 ||
                 info.st_nlink != 1 || now - info.st_mtime < strict_min_age)
             {
@@ -771,7 +765,7 @@ namespace
             provizio::dds::make_domain_participant(k_domain, provizio::dds::network_recovery_mode::off);
         const auto subscriber = provizio::dds::make_subscriber<std_msgs::msg::StringPubSubType>(
             participant, topic, [&](const std_msgs::msg::String & /*message*/) {
-                const std::lock_guard<std::mutex> guard{mutex};
+                const std::scoped_lock guard{mutex};
                 ++count;
                 received.notify_all();
             });
@@ -807,7 +801,7 @@ namespace
         passed &= EXPECT(child.alive());
         int count_at_sweep = 0;
         {
-            const std::lock_guard<std::mutex> guard{mutex};
+            const std::scoped_lock guard{mutex};
             count_at_sweep = count;
         }
         // The data path survives: samples keep arriving after the sweep.
@@ -929,13 +923,20 @@ namespace
 
         fixture_files files;
         const std::vector<std::string> decoys{
-            "provizio_dds_shm_cleanup_decoy_" + tag,  // Nothing to do with Fast-DDS.
-            "fast_datasharing_" + tag + "_1.2.3",     // Data-sharing: never ours to judge.
-            "fastdds_odd" + tag + "_el",              // 15-character id — not a segment name.
-            "fastdds_port1234567_el",                 // 7 digits — not a port name.
-            "fastdds_dead" + tag + "_ex",             // Neither "_el" nor "_sl".
-            "fastdds_dead" + tag,                     // A segment object with no lock file.
-            "sem.fastdds_port" + std::to_string(candidate_port(0)) + "_mutex",  // Semaphore, port long gone.
+            // Nothing to do with Fast-DDS.
+            "provizio_dds_shm_cleanup_decoy_" + tag,
+            // Data-sharing: never ours to judge.
+            "fast_datasharing_" + tag + "_1.2.3",
+            // 15-character id — not a segment name.
+            "fastdds_odd" + tag + "_el",
+            // 7 digits — not a port name.
+            "fastdds_port1234567_el",
+            // Neither "_el" nor "_sl".
+            "fastdds_dead" + tag + "_ex",
+            // A segment object with no lock file.
+            "fastdds_dead" + tag,
+            // Semaphore, port long gone.
+            "sem.fastdds_port" + std::to_string(candidate_port(0)) + "_mutex",
         };
         bool passed = EXPECT(directory.claimed());
         for (const auto &decoy : decoys)
@@ -1088,7 +1089,7 @@ namespace
         const auto publisher = provizio::dds::make_publisher<geometry_msgs::msg::TwistPubSubType>(participant, topic);
         const auto subscriber = provizio::dds::make_subscriber<geometry_msgs::msg::TwistPubSubType>(
             participant, topic, [&](const geometry_msgs::msg::Twist & /*message*/) {
-                const std::lock_guard<std::mutex> guard{mutex};
+                const std::scoped_lock guard{mutex};
                 ++count;
                 received.notify_all();
             });

@@ -14,7 +14,7 @@
 
 // The platform headers live here and nowhere else -- see test_cpu_time.h for why they may
 // not reach a translation unit that also includes the DDS headers.
-#if defined(_WIN32)
+#ifdef _WIN32
 // winsock2.h ahead of windows.h, the order src/address_snapshot_windows.cpp uses too.
 #include <winsock2.h>
 
@@ -32,7 +32,7 @@ namespace provizio::dds::test
 {
     namespace
     {
-#if defined(_WIN32)
+#ifdef _WIN32
         /// The two halves of a FILETIME as one count of 100-nanosecond intervals. A free
         /// function rather than a lambda: MSVC insists on capturing a constexpr used inside
         /// one, which is what the shift width would otherwise be.
@@ -47,7 +47,7 @@ namespace provizio::dds::test
 
     double process_cpu_seconds()
     {
-#if defined(_WIN32)
+#ifdef _WIN32
         FILETIME creation_time{};
         FILETIME exit_time{};
         FILETIME kernel_time{};

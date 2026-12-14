@@ -2,7 +2,7 @@ build/
 Testing/
 .vscode/
 .clang-format
-.clang-tidy
+/.clang-tidy
 *.egg-info/
 .*swp
 .claude/settings.local.json

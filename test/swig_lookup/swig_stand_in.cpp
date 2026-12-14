@@ -67,7 +67,7 @@ namespace
                 return false;
             }
             constexpr std::size_t k_base = 10;
-            length = length * k_base + static_cast<std::size_t>(digit - '0');
+            length = (length * k_base) + static_cast<std::size_t>(digit - '0');
         }
         if (length > content.size() - k_length_digits)
         {

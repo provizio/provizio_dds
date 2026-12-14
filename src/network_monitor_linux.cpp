@@ -14,7 +14,7 @@
 
 #include "provizio/dds/detail/network_monitor.h"
 
-#if defined(__linux__)
+#ifdef __linux__
 
 #include <cerrno>
 #include <cstdint>

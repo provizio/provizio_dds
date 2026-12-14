@@ -1,0 +1,5 @@
+# The Provizio coding standards' .clang-tidy, which their StandardConfig.cmake downloads into the
+# repository root at configure time, with one check off: boost-use-ranges asks for the Boost.Range
+# versions of the standard algorithms, and provizio_dds, a C++17 library, does not use Boost.
+InheritParentConfig: true
+Checks: '-boost-use-ranges'

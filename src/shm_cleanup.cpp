@@ -81,7 +81,7 @@ namespace provizio::dds::detail
         // neither this path nor flock semantics and is handled by the stubs at the bottom of
         // this file.
         constexpr const char *const platform_shm_directory =
-#if defined(__APPLE__)
+#ifdef __APPLE__
             "/private/tmp/boost_interprocess";
 #else
             "/dev/shm";
@@ -221,7 +221,7 @@ namespace provizio::dds::detail
         // Seconds + nanoseconds of a file's last modification, spelled differently per platform.
         const timespec &modification_time(const struct stat &info)
         {
-#if defined(__APPLE__)
+#ifdef __APPLE__
             return info.st_mtimespec;
 #else
             return info.st_mtim;
@@ -266,9 +266,7 @@ namespace provizio::dds::detail
         // neither is worth a log line.
         bool remove_companion_file(const int dir_fd, const std::string &name, const uid_t owner, std::uintmax_t &bytes)
         {
-            struct stat info
-            {
-            };
+            struct stat info = {};
             if (::fstatat(dir_fd, name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0)
             {
                 return false;
@@ -387,9 +385,7 @@ namespace provizio::dds::detail
             // Everything from here on is judged on the DESCRIPTOR, never on the name: the name
             // could be renamed onto a different file between any two lookups, and this is the
             // file whose lock is about to decide another file's fate.
-            struct stat lock_info
-            {
-            };
+            struct stat lock_info = {};
             if (::fstat(lock_fd, &lock_info) != 0 || !is_lock_file(lock_info) || !older_than(lock_info, min_age))
             {
                 // Not a Fast-DDS lock file (non-empty, hardlinked, or not a regular file), or
@@ -464,7 +460,7 @@ namespace provizio::dds::detail
         std::call_once(once, [] {
             {
                 auto &history = sweeps();
-                const std::lock_guard<std::mutex> lock{history.mutex};
+                const std::scoped_lock lock{history.mutex};
                 history.has_swept = true;
                 history.last_sweep = std::chrono::steady_clock::now();
             }
@@ -479,7 +475,7 @@ namespace provizio::dds::detail
     {
         {
             auto &history = sweeps();
-            const std::lock_guard<std::mutex> lock{history.mutex};
+            const std::scoped_lock lock{history.mutex};
             const auto now = std::chrono::steady_clock::now();
             if (history.has_swept && now - history.last_sweep < min_sweep_interval)
             {
