@@ -775,13 +775,16 @@ def test_teardown_deferred():
         time.sleep(0.05)
     assert pub_ref() is None, "Publisher wrapper not reclaimed after deferred teardown"
 
-    # Subscriber: same scenario (delete_datareader would self-join too).
+    # Subscriber: same scenario (delete_datareader would self-join too). An explicit reliability,
+    # so that its DataReader exists from construction: a default (match-publisher) subscriber
+    # builds none until a writer appears, and has nothing to defer.
     subscriber = provizio_dds.Subscriber(
         participant,
         "provizio_dds_python_defer_topic",
         provizio_dds.StringPubSubType,
         provizio_dds.String,
         lambda _msg: None,
+        reliability_kind=provizio_dds.RELIABLE_RELIABILITY_QOS,
     )
     sub_ref = weakref.ref(subscriber)
     with provizio_dds._fastdds_callback_scope():
