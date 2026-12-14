@@ -892,6 +892,89 @@ def test_no_datasharing_segments():
     )
 
 
+def _capture_logs():
+    """Routes provizio_dds log lines into a list, returning (the list, the callback it replaced)."""
+    records = []
+    previous = provizio_dds.set_log_callback(
+        lambda level, message: records.append((level, message))
+    )
+    return records, previous
+
+
+def test_min_age_env():
+    """PROVIZIO_DDS_SHM_CLEANUP_MIN_AGE_SEC takes what the C++ try_parse_u32 does -- leading
+    whitespace and one '+', then ASCII digits -- clamps a value above one day with a warning, and
+    falls back to the 5 s default, also with a warning, on anything else."""
+    min_age_seconds = provizio_dds.shm_cleanup._min_age_seconds
+    records, previous = _capture_logs()
+    try:
+        cases = (
+            ("7", 7, False), (" +7", 7, False), ("0", 0, False), ("86400", 86400, False),
+            ("86401", 86400, True), ("4294967295", 86400, True),
+            ("4294967296", 5, True), ("-1", 5, True), ("7s", 5, True), ("1_0", 5, True),
+            ("7 ", 5, True), ("\u00a07", 5, True), ("\u0667", 5, True), ("++7", 5, True),
+        )
+        for raw, expected, warns in cases:
+            del records[:]
+            os.environ[MIN_AGE_ENV] = raw
+            value = min_age_seconds()
+            expect(value == expected, f"min_age_env: {raw!r} gave {value}, expected {expected}")
+            expect(bool(records) == warns,
+                   f"min_age_env: {raw!r} {'did not warn' if warns else 'warned'}: {records}")
+        os.environ.pop(MIN_AGE_ENV)
+        expect(min_age_seconds() == 5, "min_age_env: unset is not the 5 s default")
+    finally:
+        provizio_dds.set_log_callback(previous)
+    print(f"min_age_env: {'PASS' if not _failures else 'FAIL'}")
+
+
+def test_low_space_warns_once():
+    """A shared-memory filesystem still nearly full after the sweeps is reported once per
+    process, naming the directory and the space left; one with room is not reported."""
+    shm_cleanup = provizio_dds.shm_cleanup
+    mebibyte = 1024 * 1024
+    original_space = shm_cleanup._shared_memory_space
+    records, previous = _capture_logs()
+    try:
+        shm_cleanup._shared_memory_space = lambda: (1024 * mebibyte, 512 * mebibyte)
+        shm_cleanup.manage_shared_memory_space()
+        expect(records == [], f"low_space: a filesystem with room was reported: {records}")
+
+        shm_cleanup._shared_memory_space = lambda: (1024 * mebibyte, 3 * mebibyte)
+        shm_cleanup.manage_shared_memory_space()
+        shm_cleanup.manage_shared_memory_space()
+        warnings = [message for level, message in records
+                    if level == provizio_dds.LogLevel.WARNING]
+        expect(len(warnings) == 1, f"low_space: expected one warning, got {warnings}")
+        expect(warnings and PLATFORM_SHM_DIR in warnings[0] and "3 MiB free of 1024 MiB"
+               in warnings[0], f"low_space: the warning lacks the space left: {warnings}")
+    finally:
+        shm_cleanup._shared_memory_space = original_space
+        provizio_dds.set_log_callback(previous)
+    print(f"low_space_warns_once: {'PASS' if not _failures else 'FAIL'}")
+
+
+def test_shared_memory_dir_per_platform():
+    """The directory follows eProsima's fastdds shm clean: /dev/shm on Linux, Boost's directory on
+    macOS, and none at all off POSIX (Windows, where the bindings disable shared memory)."""
+    shm_cleanup = provizio_dds.shm_cleanup
+    real_platform, real_os_name = shm_cleanup.sys.platform, shm_cleanup.os.name
+    try:
+        for platform, os_name, expected in (("linux", "posix", "/dev/shm"),
+                                            ("darwin", "posix", "/private/tmp/boost_interprocess"),
+                                            ("win32", "nt", None)):
+            shm_cleanup.sys.platform, shm_cleanup.os.name = platform, os_name
+            directory = shm_cleanup.shared_memory_dir()
+            expect(directory == expected,
+                   f"shared_memory_dir on {platform}: {directory!r}, expected {expected!r}")
+        shm_cleanup.sys.platform, shm_cleanup.os.name = "win32", "nt"
+        expect(shm_cleanup._shared_memory_space() == (0, 0),
+               "shared_memory_dir: off POSIX the space is not (0, 0)")
+    finally:
+        shm_cleanup.sys.platform, shm_cleanup.os.name = real_platform, real_os_name
+    print(f"shared_memory_dir_per_platform: {'PASS' if not _failures else 'FAIL'}")
+
+
 _SUBCOMMANDS = {
     "reclaims_synthetic": test_reclaims_synthetic,
     "reclaims_dead_participant": test_reclaims_dead_participant,
@@ -902,6 +985,9 @@ _SUBCOMMANDS = {
     "rejects_planted_lock_files": test_rejects_planted_lock_files,
     "rate_limited": test_rate_limited,
     "no_datasharing_segments": test_no_datasharing_segments,
+    "min_age_env": test_min_age_env,
+    "low_space_warns_once": test_low_space_warns_once,
+    "shared_memory_dir_per_platform": test_shared_memory_dir_per_platform,
 }
 
 

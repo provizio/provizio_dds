@@ -570,7 +570,8 @@ endforeach()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     foreach(_sc_case reclaims_synthetic age_guard kill_switch leaves_other_files_alone
                      rejects_planted_lock_files rate_limited reclaims_dead_participant spares_the_living
-                     no_datasharing_segments)
+                     no_datasharing_segments min_age_env low_space_warns_once
+                     shared_memory_dir_per_platform)
         add_test(NAME python_shm_cleanup_${_sc_case} COMMAND
             "${PYTHON_EXECUTABLE}" -q -X faulthandler -m provizio_test_deadline
             ./python_shm_cleanup_test.py ${_sc_case}
@@ -586,6 +587,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set_tests_properties(python_shm_cleanup_reclaims_synthetic python_shm_cleanup_age_guard
                          python_shm_cleanup_kill_switch python_shm_cleanup_leaves_other_files_alone
                          python_shm_cleanup_rejects_planted_lock_files PROPERTIES TIMEOUT 60)
+    # The age guard's parsing and the platform directory touch no file at all; the low-space
+    # warning sweeps the real directory once, with the default guard every participant creation
+    # uses, so it needs no lock either.
+    set_tests_properties(python_shm_cleanup_min_age_env python_shm_cleanup_low_space_warns_once
+                         python_shm_cleanup_shared_memory_dir_per_platform PROPERTIES TIMEOUT 60)
     # The rest must work in the real /dev/shm and lower the age guard to reach their own
     # fixtures, so they would happily reclaim each other's — and the C++ mirror's, hence the
     # shared lock name it also uses. Other suites cannot interfere: their sweeps use the
