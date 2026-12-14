@@ -18,6 +18,7 @@
 # (entities_kind, read_entities, make_entities_from) and the public read_points /
 # read_points_list helpers.  Pure message manipulation — no DDS participants involved.
 
+import array
 import math
 import sys
 import types
@@ -573,6 +574,187 @@ def test_entity_per_entity_kind_methods():
 
 
 # ---------------------------------------------------------------------------
+# read_points options, read_points_numpy, read_points_list, dtype_from_fields
+# ---------------------------------------------------------------------------
+
+def _xyz_cloud(
+    points: Sequence[Sequence[float]], is_dense: bool = True
+) -> provizio_dds.PointCloud2:
+    """A cloud of FLOAT32 x, y and z, one point per row of points."""
+    return pc2.create_cloud(
+        pc2.make_header(0, 0, "xyz"), _float32_fields(("x", "y", "z")), points, is_dense
+    )
+
+
+def test_read_points_field_names() -> None:
+    """read_points returns only the requested fields, and refuses a field the cloud lacks."""
+    cloud = _xyz_cloud([(1.0, 2.0, 3.0), (4.0, 5.0, 6.0)])
+
+    subset = pc2.read_points(cloud, field_names=["z", "x"])
+
+    assert subset.dtype.names == ("z", "x"), f"Got fields {subset.dtype.names}"
+    assert subset["z"].tolist() == [3.0, 6.0], f"Got z {subset['z'].tolist()}"
+    assert subset["x"].tolist() == [1.0, 4.0], f"Got x {subset['x'].tolist()}"
+    try:
+        pc2.read_points(cloud, field_names=["x", "w"])
+    except AssertionError as error:
+        assert "not in the fields" in str(error), f"Unexpected message: {error}"
+    else:
+        assert False, "Expected an AssertionError for a field the cloud lacks"
+
+
+def test_read_points_foreign_byte_order() -> None:
+    """A cloud of the other byte order is read as the values it holds, and is left unchanged."""
+    cloud = _xyz_cloud([(1.5, -2.25, 3.0)])
+    native_bytes = np.array(cloud.data(), dtype=np.uint8).tobytes()
+    swapped = np.frombuffer(native_bytes, dtype=np.float32).byteswap().tobytes()
+    cloud.data(array.array("B", swapped))
+    cloud.is_bigendian(sys.byteorder == "little")
+
+    read_back = pc2.read_points(cloud)
+
+    assert read_back[0].tolist() == (1.5, -2.25, 3.0), f"Got {read_back[0]}"
+    assert np.array(cloud.data(), dtype=np.uint8).tobytes() == swapped, "The cloud was changed"
+
+
+def test_read_points_skip_nans() -> None:
+    """skip_nans drops the points holding a NaN in any field, unless the cloud declares itself
+    dense, in which case it is taken at its word."""
+    points = [(1.0, 2.0, 3.0), (float("nan"), 0.0, 0.0), (4.0, 5.0, float("nan")), (6.0, 7.0, 8.0)]
+
+    sparse = pc2.read_points(_xyz_cloud(points, is_dense=False), skip_nans=True)
+    dense = pc2.read_points(_xyz_cloud(points, is_dense=True), skip_nans=True)
+
+    assert sparse["x"].tolist() == [1.0, 6.0], f"Got x {sparse['x'].tolist()}"
+    assert len(dense) == 4, f"A dense cloud lost points: {len(dense)} left"
+
+
+def test_read_points_uvs() -> None:
+    """uvs selects points by index, from an iterable or a NumPy array."""
+    cloud = _xyz_cloud([(float(index), 0.0, 0.0) for index in range(5)])
+
+    from_list = pc2.read_points(cloud, uvs=[4, 1])
+    from_generator = pc2.read_points(cloud, uvs=(index for index in (0, 3)))
+    from_array = pc2.read_points(cloud, uvs=np.array([2]))
+
+    assert from_list["x"].tolist() == [4.0, 1.0], f"Got {from_list['x'].tolist()}"
+    assert from_generator["x"].tolist() == [0.0, 3.0], f"Got {from_generator['x'].tolist()}"
+    assert from_array["x"].tolist() == [2.0], f"Got {from_array['x'].tolist()}"
+
+
+def test_read_points_of_a_cloud_without_data() -> None:
+    """A cloud with no points reads as an empty array of its fields."""
+    cloud = provizio_dds.PointCloud2()
+    cloud.fields(_float32_fields(("x", "y")))
+    cloud.point_step(8)
+
+    read_back = pc2.read_points(cloud)
+
+    assert len(read_back) == 0, f"Got {len(read_back)} points"
+    assert read_back.dtype.names == ("x", "y"), f"Got fields {read_back.dtype.names}"
+
+
+def test_read_points_numpy_rejects_mixed_datatypes() -> None:
+    """read_points_numpy needs one datatype for all fields, and says to use read_points."""
+    cloud = pc2.make_radar_entities(
+        pc2.make_header(0, 0, "entities"),
+        [[1, 2, 1.0, 2.0, 3.0, 4.0, 5.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 90, 80]],
+    )
+    try:
+        pc2.read_points_numpy(cloud)
+    except AssertionError as error:
+        assert "read_points()" in str(error), f"Unexpected message: {error}"
+    else:
+        assert False, "Expected an AssertionError for fields of different datatypes"
+
+
+def test_read_points_list_field_names() -> None:
+    """read_points_list makes named tuples of only the requested fields."""
+    cloud = _xyz_cloud([(1.0, 2.0, 3.0)])
+
+    points = pc2.read_points_list(cloud, field_names=["y", "z"], tuple_name="Yz")
+
+    assert type(points[0]).__name__ == "Yz", f"Got {type(points[0]).__name__}"
+    assert points[0]._fields == ("y", "z"), f"Got fields {points[0]._fields}"
+    assert (points[0].y, points[0].z) == (2.0, 3.0), f"Got {points[0]}"
+
+
+def test_dtype_from_fields_names_subfields_and_unnamed_fields() -> None:
+    """A field of count > 1 becomes name_0, name_1, ...; an unnamed one gets a placeholder name;
+    point_step sets the item size."""
+    fields = _float32_fields(("", "v"))
+    fields[1].count(2)
+
+    dtype = pc2.dtype_from_fields(fields, point_step=16)
+
+    expected_names = (f"{pc2.DUMMY_FIELD_PREFIX}_0", "v_0", "v_1")
+    assert dtype.names == expected_names, f"Got names {dtype.names}"
+    assert [dtype.fields[name][1] for name in expected_names] == [0, 4, 8], f"Got {dtype.fields}"
+    assert dtype.itemsize == 16, f"Got item size {dtype.itemsize}"
+
+
+def test_dtype_from_fields_rejects_duplicate_and_empty_fields() -> None:
+    """Two fields of one name, or a field of count 0, cannot become a NumPy dtype."""
+    duplicated = _float32_fields(("x", "x"))
+    empty = _float32_fields(("x",))
+    empty[0].count(0)
+    for fields, needle in ((duplicated, "Duplicate field names"), (empty, "count = 0")):
+        try:
+            pc2.dtype_from_fields(fields)
+        except AssertionError as error:
+            assert needle in str(error), f"Unexpected message: {error}"
+        else:
+            assert False, f"Expected an AssertionError mentioning {needle!r}"
+
+
+def test_create_cloud_from_structured_numpy_array() -> None:
+    """A structured array laid out exactly as the fields is written as it is."""
+    points = np.array([(1.0, 2.0), (3.0, 4.0)], dtype=[("x", np.float32), ("y", np.float32)])
+
+    cloud = pc2.create_cloud(
+        pc2.make_header(0, 0, "structured"), _float32_fields(("x", "y")), points
+    )
+
+    assert pc2.read_points(cloud).tolist() == [(1.0, 2.0), (3.0, 4.0)]
+
+
+def test_read_entities_skip_nans() -> None:
+    """read_entities(skip_nans=True) drops the entities holding a NaN, in a cloud not declared
+    dense."""
+    cloud = pc2.make_radar_entities(
+        pc2.make_header(0, 0, "entities"),
+        [
+            [1, 2, 1.0, 2.0, 3.0, 4.0, 5.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 90, 80],
+            [2, 2, float("nan"), 2.0, 3.0, 4.0, 5.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 90, 80],
+        ],
+    )
+    cloud.is_dense(False)
+
+    entities = pc2.read_entities(cloud, skip_nans=True)
+
+    assert [entity.entity_id for entity in entities] == [1], f"Got {entities}"
+
+
+def test_make_entities_from_rejects_wrong_lengths() -> None:
+    """orientation, size and camera_bbox must have 4, 3 and 4 elements."""
+    valid = dict(
+        entity_id=1, camera_entity_id=2, entity_class=0, x=0.0, y=0.0, z=0.0,
+        radar_relative_radial_velocity=0.0, ground_relative_radial_velocity=0.0,
+        orientation=(0.0, 0.0, 0.0, 1.0), size=(1.0, 1.0, 1.0),
+        camera_bbox=(0.0, 0.0, 1.0, 1.0), entity_confidence=0, entity_class_confidence=0,
+    )
+    for member, wrong in (("orientation", (0.0,) * 3), ("size", (1.0,) * 4),
+                          ("camera_bbox", (0.0,) * 2)):
+        entity = types.SimpleNamespace(**{**valid, member: wrong})
+        try:
+            pc2.make_entities_from(pc2.make_header(0, 0, "x"), "fused", [entity])
+        except ValueError as error:
+            assert member in str(error) and str(len(wrong)) in str(error), f"Message: {error}"
+        else:
+            assert False, f"Expected a ValueError for {member} of {len(wrong)} elements"
+
+
+# ---------------------------------------------------------------------------
 # Run all tests
 # ---------------------------------------------------------------------------
 
@@ -600,5 +782,17 @@ test_make_entities_from_camera()
 test_make_entities_from_fused()
 test_make_entities_from_bad_kind()
 test_entity_per_entity_kind_methods()
+test_read_points_field_names()
+test_read_points_foreign_byte_order()
+test_read_points_skip_nans()
+test_read_points_uvs()
+test_read_points_of_a_cloud_without_data()
+test_read_points_numpy_rejects_mixed_datatypes()
+test_read_points_list_field_names()
+test_dtype_from_fields_names_subfields_and_unnamed_fields()
+test_dtype_from_fields_rejects_duplicate_and_empty_fields()
+test_create_cloud_from_structured_numpy_array()
+test_read_entities_skip_nans()
+test_make_entities_from_rejects_wrong_lengths()
 
 print("point_cloud2_test.py PASSED")
