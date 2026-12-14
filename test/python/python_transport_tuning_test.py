@@ -236,11 +236,46 @@ def test_env_invalid():
     print(f"env_invalid: {'PASS' if not _failures else 'FAIL'}")
 
 
+def test_udp_socket_buffer_env():
+    """PROVIZIO_DDS_UDP_SOCKET_BUFFER_SIZE: a positive uint32 sets the UDP socket buffer ceiling,
+    one above 0x7FFFFFFF (where Fast-DDS's shared-memory segment size overflows) is clamped to it
+    with a warning, and anything else -- 0 included -- keeps the 16 MiB default with an error.
+    Mirrors resolve_udp_socket_buffer_size in src/domain_participant.cpp."""
+    env_name = "PROVIZIO_DDS_UDP_SOCKET_BUFFER_SIZE"
+    default, ceiling = 16 * 1024 * 1024, 0x7FFFFFFF
+    captured = []
+    previous = provizio_dds.set_log_callback(lambda level, message: captured.append(level))
+    cases = (
+        ("4194304", 4194304, None), (" +65536", 65536, None), (str(ceiling), ceiling, None),
+        ("2147483648", ceiling, provizio_dds.LogLevel.WARNING),
+        ("4294967295", ceiling, provizio_dds.LogLevel.WARNING),
+        ("0", default, provizio_dds.LogLevel.ERROR),
+        ("4294967296", default, provizio_dds.LogLevel.ERROR),
+        ("16M", default, provizio_dds.LogLevel.ERROR), ("-1", default, provizio_dds.LogLevel.ERROR),
+    )
+    try:
+        for raw, expected, level in cases:
+            del captured[:]
+            os.environ[env_name] = raw
+            value = provizio_dds._resolve_udp_socket_buffer_size()
+            expect(value == expected, f"{env_name}={raw!r} gave {value}, expected {expected}")
+            expect(captured == ([] if level is None else [level]),
+                   f"{env_name}={raw!r} logged {captured}, expected {level}")
+        del os.environ[env_name]
+        unset = provizio_dds._resolve_udp_socket_buffer_size()
+        expect(unset == default, f"unset gave {unset}, not the default")
+    finally:
+        os.environ.pop(env_name, None)
+        provizio_dds.set_log_callback(previous)
+    print(f"udp_socket_buffer_env: {'PASS' if not _failures else 'FAIL'}")
+
+
 _SUBCOMMANDS = {
     "defaults": test_defaults,
     "env_override": test_env_override,
     "env_invalid": test_env_invalid,
     "dynamic_port_range_domain_warns": test_dynamic_port_range_domain_warns,
+    "udp_socket_buffer_env": test_udp_socket_buffer_env,
 }
 
 
