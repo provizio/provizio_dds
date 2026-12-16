@@ -210,6 +210,39 @@ if [[ -n "${swig_version}" ]] &&
     export CMAKE_ARGUMENTS="${CMAKE_ARGUMENTS:+${CMAKE_ARGUMENTS} }-DCMAKE_PROJECT_INCLUDE=\"${PY2_ALIAS_CMAKE}\""
 fi
 
+# OpenSSL 4 made ASN1_STRING opaque, and the Asio bundled with the baseline's
+# Fast-DDS reads its fields, so that Fast-DDS fails to compile against it
+# ("member access into incomplete type 'asn1_string_st'"). Homebrew's openssl
+# is version 4 now, with openssl@3 still available beside it, so on macOS the
+# baseline is built against the latter: the major version it was released with.
+# Only the baseline is: this repository's own code builds with either.
+#
+# Passed through the environment, as CXXFLAGS above is, because 1.10.1 does not
+# hand its OPENSSL_ROOT_DIR to its Fast-DDS sub-build, which looks for OpenSSL
+# itself; CMake's FindOpenSSL reads the environment variable in both. One set by
+# the caller is left alone.
+#
+# That settles the libraries, but not the headers. CMake passes those of OpenSSL 3
+# with -isystem, while Apple's compiler searches /usr/local/include ahead of any
+# such directory, and on Intel Macs that is where Homebrew links OpenSSL 4's. Only
+# -I comes before it, and only for a directory not also given with -isystem, as
+# clang ignores the -I of one that is: hence the directory linking to the headers.
+if [[ "${OSTYPE:-}" == darwin* && -z "${OPENSSL_ROOT_DIR:-}" ]] &&
+   command -v brew >/dev/null 2>&1; then
+    openssl3_prefix="$(brew --prefix openssl@3 2>/dev/null || true)"
+    if [[ -n "${openssl3_prefix}" && -f "${openssl3_prefix}/include/openssl/ssl.h" ]]; then
+        echo "Building the 1.10.1 baseline against OpenSSL 3 at ${openssl3_prefix}" >&2
+        export OPENSSL_ROOT_DIR="${openssl3_prefix}"
+        OPENSSL3_HEADERS="${VENV_DIR}/openssl3_headers"
+        mkdir -p "${OPENSSL3_HEADERS}"
+        ln -s "${openssl3_prefix}/include/openssl" "${OPENSSL3_HEADERS}/openssl"
+        export CXXFLAGS="${CXXFLAGS:+${CXXFLAGS} }-I${OPENSSL3_HEADERS}"
+    else
+        echo "Warning: Homebrew's openssl@3 is not installed, and the 1.10.1 baseline does not" \
+             "compile against OpenSSL 4. If it fails to build, run: brew install openssl@3" >&2
+    fi
+fi
+
 # Build from the immutable tag, not the moving branch — the whole point
 # of this test is to compare against the deployed-fleet baseline that
 # 1.10.1 represents.
