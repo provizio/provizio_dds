@@ -46,12 +46,14 @@ if [[ "${OSTYPE}" == "darwin"* ]]; then
     exit 1
   fi
 
-  # Install GCC/clang
-  if [[ "${CC}" == "gcc" ]]; then
-    brew install gcc || echo "Skipping, as it's likely already installed"
-  else
-    brew install llvm || echo "Skipping, as it's likely already installed"
-  fi
+  # No compiler is installed here. Both gcc and clang are Apple's clang in macOS, out of the Command
+  # Line Tools, which Homebrew itself requires. Homebrew's GCC goes by other names (gcc-16) and its
+  # LLVM stays off the search path, so neither would be used -- while on Intel Macs, which Homebrew
+  # no longer prebuilds its packages for, it would spend hours compiling them.
+
+  # Likewise, leave a package that is installed already as it is, rather than have "brew install"
+  # upgrade it, which may mean compiling it.
+  export HOMEBREW_NO_INSTALL_UPGRADE=1
 
   # Install CMake and Ninja
   brew install cmake || echo "Skipping, as it's likely already installed"
@@ -64,8 +66,12 @@ if [[ "${OSTYPE}" == "darwin"* ]]; then
   brew install openssl || echo "Skipping, as it's likely already installed"
 
   if [[ "${PYTHON}" != "OFF" ]]; then
-    # Install Python and related dependencies
-    brew install python3 || echo "Skipping, as it's likely already installed"
+    # Install Python and related dependencies, unless Homebrew has installed any Python 3 already:
+    # "brew install python3" would add its newest one beside it, which may mean compiling it and
+    # upgrading what it depends on, CMake included, only for python3 to go on naming the other
+    if ! brew list --formula 2>/dev/null | grep -q "^python@3\."; then
+      brew install python3 || echo "Skipping, as it's likely already installed"
+    fi
 
     # Install SWIG and its dependencies, if not yet installed
     brew install swig || echo "Skipping, as it's likely already installed"
@@ -79,15 +85,13 @@ if [[ "${OSTYPE}" == "darwin"* ]]; then
   fi
 
   if [[ "${STATIC_ANALYSIS}" != "OFF" ]]; then
-    if [[ "${CC}" == "gcc" ]]; then
-      # Despite building with GCC, llvm tools are required
-      brew install llvm || echo "Skipping, as it's likely already installed"
-    fi
+    # Install LLVM, for its clang-format and clang-tidy: Apple's Command Line Tools have neither
+    brew install llvm || echo "Skipping, as it's likely already installed"
 
     # Install cppcheck
     brew install cppcheck || echo "Skipping, as it's likely already installed"
 
-    # Install clang-format and clang-tidy
+    # Put clang-format and clang-tidy on the search path
     ln -s "$(brew --prefix llvm)/bin/clang-format" "/usr/local/bin/clang-format"
     ln -s "$(brew --prefix llvm)/bin/clang-tidy" "/usr/local/bin/clang-tidy"
   fi
