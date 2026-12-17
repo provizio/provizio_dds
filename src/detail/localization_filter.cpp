@@ -14,6 +14,7 @@
 
 #include "provizio/dds/detail/localization_filter.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -32,7 +33,7 @@ namespace provizio::dds::accumulation::detail
         double wrap_to_pi(const double angle) noexcept
         {
             const double wrapped = std::fmod(angle + pi_value, 2 * pi_value);
-            return (wrapped < 0 ? wrapped + 2 * pi_value : wrapped) - pi_value;
+            return (wrapped < 0 ? wrapped + (2 * pi_value) : wrapped) - pi_value;
         }
 
         // Measurement noise variances and process (white-acceleration) spectral densities, per channel group.
@@ -81,11 +82,11 @@ namespace provizio::dds::accumulation::detail
         const auto measurement = pose_to_vector(pose);
         for (const double channel_measurement : measurement)
         {
-            if (std::isnan(channel_measurement))
+            if (!std::isfinite(channel_measurement))
             {
-                // A NaN pose (e.g. from a malformed odometry message) would poison value/covariance for the rest
-                // of the session: initialized never clears, so has_estimate() would keep returning a NaN estimate.
-                // Drop the update and keep the prior state intact.
+                // A NaN or infinite pose (e.g. from a malformed odometry message) would poison value/covariance for
+                // the rest of the session: initialized never clears, so has_estimate() would keep returning a NaN
+                // estimate. Drop the update and keep the prior state intact.
                 return;
             }
         }
@@ -106,10 +107,7 @@ namespace provizio::dds::accumulation::detail
         }
 
         double delta_t = time_seconds - last_time;
-        if (delta_t < 0)
-        {
-            delta_t = 0;  // a monotonic clock is expected; clamp defensively
-        }
+        delta_t = std::max(delta_t, 0.0);  // a monotonic clock is expected; clamp defensively
         const double dt2 = delta_t * delta_t;
         const double dt3 = dt2 * delta_t;
 
@@ -126,19 +124,19 @@ namespace provizio::dds::accumulation::detail
             // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-constant-array-index)
             auto &channel_covariance = covariance[channel];
             const double p00 = channel_covariance[0][0] +
-                               delta_t * (channel_covariance[1][0] + channel_covariance[0][1]) +
-                               dt2 * channel_covariance[1][1];
-            const double p01 = channel_covariance[0][1] + delta_t * channel_covariance[1][1];
-            const double p10 = channel_covariance[1][0] + delta_t * channel_covariance[1][1];
+                               (delta_t * (channel_covariance[1][0] + channel_covariance[0][1])) +
+                               (dt2 * channel_covariance[1][1]);
+            const double p01 = channel_covariance[0][1] + (delta_t * channel_covariance[1][1]);
+            const double p10 = channel_covariance[1][0] + (delta_t * channel_covariance[1][1]);
             const double p11 = channel_covariance[1][1];
             const double process_noise = process_density(channel);
             // NOLINTNEXTLINE(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
-            channel_covariance[0][0] = p00 + process_noise * dt3 / 3.0;
+            channel_covariance[0][0] = p00 + (process_noise * dt3 / 3.0);
             // NOLINTNEXTLINE(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
-            channel_covariance[0][1] = p01 + process_noise * dt2 / 2.0;
+            channel_covariance[0][1] = p01 + (process_noise * dt2 / 2.0);
             // NOLINTNEXTLINE(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
-            channel_covariance[1][0] = p10 + process_noise * dt2 / 2.0;
-            channel_covariance[1][1] = p11 + process_noise * delta_t;
+            channel_covariance[1][0] = p10 + (process_noise * dt2 / 2.0);
+            channel_covariance[1][1] = p11 + (process_noise * delta_t);
 
             // Measurement update with measurement[channel], H = [1, 0]
             // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-constant-array-index)
@@ -161,8 +159,8 @@ namespace provizio::dds::accumulation::detail
             }
             const double n00 = (1 - gain_value) * channel_covariance[0][0];
             const double n01 = (1 - gain_value) * channel_covariance[0][1];
-            const double n10 = channel_covariance[1][0] - gain_rate * channel_covariance[0][0];
-            const double n11 = channel_covariance[1][1] - gain_rate * channel_covariance[0][1];
+            const double n10 = channel_covariance[1][0] - (gain_rate * channel_covariance[0][0]);
+            const double n11 = channel_covariance[1][1] - (gain_rate * channel_covariance[0][1]);
             channel_covariance[0][0] = n00;
             channel_covariance[0][1] = n01;
             channel_covariance[1][0] = n10;
@@ -170,9 +168,32 @@ namespace provizio::dds::accumulation::detail
         }
         // Only ever advance the clock; an out-of-order (already dt-clamped) fix must not regress last_time,
         // or the next update would compute an inflated dt from the older timestamp.
-        if (time_seconds > last_time)
+        last_time = std::max(time_seconds, last_time);
+
+        // Finite fixes far enough apart overflow the arithmetic above (inf - inf is NaN), which would leave the
+        // estimate NaN for good. Start over from the next fix instead.
+        bool state_is_finite = true;
+        for (const double element : value)
         {
-            last_time = time_seconds;
+            state_is_finite = state_is_finite && std::isfinite(element);
+        }
+        for (const double element : rate)
+        {
+            state_is_finite = state_is_finite && std::isfinite(element);
+        }
+        for (const auto &channel_covariance : covariance)
+        {
+            for (const auto &row : channel_covariance)
+            {
+                for (const double element : row)
+                {
+                    state_is_finite = state_is_finite && std::isfinite(element);
+                }
+            }
+        }
+        if (!state_is_finite)
+        {
+            reset();
         }
     }
 
@@ -183,15 +204,12 @@ namespace provizio::dds::accumulation::detail
             return rigid_transform{};
         }
         double delta_t = time_seconds - last_time;
-        if (delta_t < 0)
-        {
-            delta_t = 0;
-        }
+        delta_t = std::max(delta_t, 0.0);
         std::array<double, channels> predicted{};
         for (std::size_t channel = 0; channel < channels; ++channel)
         {
             // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-constant-array-index)
-            double predicted_value = value[channel] + rate[channel] * delta_t;
+            double predicted_value = value[channel] + (rate[channel] * delta_t);
             if (is_angle_channel(channel))
             {
                 predicted_value = wrap_to_pi(predicted_value);

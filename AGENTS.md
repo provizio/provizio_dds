@@ -103,7 +103,7 @@ Two shared libraries are produced:
 - `network_recovery.py` — Network-interface monitoring and participant recreation. (C++ counterpart: `src/network_recovery*.cpp`.)
 - `shm_cleanup.py` — Reclaims the shared-memory files of participants that died without cleaning up. (C++ counterpart: `src/shm_cleanup.cpp`; keep behavior in sync.)
 
-Python bindings require SWIG 4.0+ and are generated from Fast-DDS-python + provizio_dds_idls `.i` files.
+Python bindings require SWIG 4.0+ and are generated from Fast-DDS-python + provizio_dds_idls `.i` files. The bundled interface (`cmake/python_bindings/swig_main_i.cmake`) corrects two things in those generated files. First, the `%ignore` of every moving overload, member setter (`void fields(std::vector<PointField>&& _fields)`) or constructor: the generated one names the type with its namespace while the header does not, so SWIG matched nothing whenever that type shares the struct's namespace, and a moving setter so wrapped freed the Python object passed to it (a segfault on its next use) or refused one borrowed from another message — `detect_swig_rvalue_overloads.py` emits them as the headers spell them, and fails the configure when it cannot account for one. Second, the lookup of the module's fixed-size array types, which by name found Fast-DDS-python's same-named type (`std::array<unsigned char,16>`, its `KeyHash_t`) and refused the module's own array objects — `detect_swig_array_templates.py` pins it. `python_swig_member_setters_*` sweep every member and copy constructor of every generated type for both.
 
 ### Windows Support (feature/windows-support branch)
 

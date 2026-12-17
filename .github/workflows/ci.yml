@@ -370,7 +370,9 @@ jobs:
     # Intentionally builds from source (no cache dependency) to verify the full
     # build-from-source path works for each Python version.
     name: Test Python ${{matrix.python-version}}
-    runs-on: ubuntu-latest
+    # actions/setup-python has no Python 3.8 or 3.9 for Ubuntu 26.04 (both are end-of-life), so those
+    # two run on ubuntu-22.04; every other version is tested on ubuntu-latest's newest toolchain.
+    runs-on: ${{(matrix.python-version == '3.8' || matrix.python-version == '3.9') && 'ubuntu-22.04' || 'ubuntu-latest'}}
     strategy:
       matrix:
         python-version: ['3.8', '3.9', '3.10', '3.11', '3.12', '3.13', '3.14']
@@ -420,6 +422,13 @@ jobs:
         runner: [ubuntu-latest, ubuntu-22.04, macos-15-intel]
         python-version: ['3.8', '3.9', '3.10', '3.11', '3.12', '3.13', '3.14']
         cc: [gcc, clang]
+        # actions/setup-python has no Python 3.8 or 3.9 for Ubuntu 26.04 (both are end-of-life);
+        # ubuntu-22.04 covers them.
+        exclude:
+          - runner: ubuntu-latest
+            python-version: '3.8'
+          - runner: ubuntu-latest
+            python-version: '3.9'
       fail-fast: false
     env:
       CC: ${{matrix.cc}}

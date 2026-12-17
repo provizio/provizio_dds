@@ -85,6 +85,7 @@ namespace provizio::dds
          * @param data Actual DDS data to be published, f.e. std_msgs::msg::String
          * @return true if published successfully, false otherwise
          */
+        // NOLINTNEXTLINE(portability-template-virtual-member-function) -- pure virtual: nothing to instantiate
         virtual bool publish(data_type &data) = 0;
 
         /**
@@ -93,11 +94,13 @@ namespace provizio::dds
          * @param params Write parameters, used for advanced features like request-response correlation.
          * @return true if published successfully, false otherwise
          */
+        // NOLINTNEXTLINE(portability-template-virtual-member-function) -- pure virtual: nothing to instantiate
         virtual bool publish(data_type &data, WriteParams &params) = 0;
 
         /**
          * @brief Returns GUID of the underlying DataWriter.
          */
+        // NOLINTNEXTLINE(portability-template-virtual-member-function) -- pure virtual: nothing to instantiate
         virtual guid get_guid() const = 0;
 
         /**
@@ -109,6 +112,7 @@ namespace provizio::dds
          * considered "ready".
          * @return non-negative number of matched subscribers if stable within timeout, -1 otherwise.
          */
+        // NOLINTNEXTLINE(portability-template-virtual-member-function) -- pure virtual: nothing to instantiate
         virtual int get_num_matched_subscribers(std::chrono::milliseconds timeout,
                                                 std::chrono::milliseconds settle_time) const = 0;
     };

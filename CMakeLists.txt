@@ -35,7 +35,7 @@ set(LOOK_FOR_FAST_DDS FALSE CACHE BOOL "Try to find Fast-DDS installation, and o
 set(FOONATHAN_MEMORY_VENDOR_VERSION "v1.4.1" CACHE STRING "foonathan_memory_vendor git ref (upstream tag, mirrored by the provizio fork)")
 set(FAST_DDS_PYTHON_VERSION "v2.6.2.0" CACHE STRING "Fast-DDS-python git ref (upstream tag, mirrored by the provizio fork)")
 set(FAST_DDS_PYTHON_NUMERIC_VERSION "2.6.2" CACHE STRING "Fast-DDS-python numeric version (used for CMake project() VERSION); must match the upstream CMake project() VERSION at the FAST_DDS_PYTHON_VERSION ref (which may have fewer components than the git tag)")
-set(PROVIZIO_CODING_STANDARDS_VERSION "1.10.5" CACHE STRING "Provizio Coding Standards version")
+set(PROVIZIO_CODING_STANDARDS_VERSION "1.10.6" CACHE STRING "Provizio Coding Standards version")
 set(DISABLE_PROVIZIO_CODING_STANDARDS_CHECKS OFF CACHE BOOL "Disable all provizio/coding_standards checks")
 set(FORMAT_CMAKE_VERSION "1.7.3" CACHE STRING "Provizio Format.cmake version, without v prefix")
 set(ENABLE_TESTS OFF CACHE BOOL "Defines whether tests are built and enabled")
@@ -1925,6 +1925,13 @@ else(HAS_BIN_CACHE)
             LANGUAGE python
             SOURCES ${MAIN_I}
         )
+        # The module pins the lookup of its own fixed-size array types with specializations of SWIG's
+        # inline swig::traits_info<>::type_info() (see cmake/python_bindings/detect_swig_array_templates.py).
+        # Fast-DDS-python's module may instantiate the same function for the same C++ type, and macOS's
+        # dyld coalesces the weak definitions of inline functions across every loaded image, which would
+        # let that one stand in for ours. Hidden inline functions stay each module's own. (Linux loads
+        # Python extensions RTLD_LOCAL, and Windows does not coalesce at all.)
+        set_target_properties(provizio_dds_python_types PROPERTIES VISIBILITY_INLINES_HIDDEN ON)
 
         # Add all IDL directories to include directories, as generated files
         # include their headers just as #include "filename.{h,hpp}". Fast-DDS-Gen v4

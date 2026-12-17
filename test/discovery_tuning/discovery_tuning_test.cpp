@@ -97,7 +97,7 @@ namespace
 
     void set_env(const char *name, const char *value)
     {
-#if defined(_WIN32)
+#ifdef _WIN32
         _putenv_s(name, value);
 #else
         // NOLINTNEXTLINE: POSIX env API
@@ -107,7 +107,7 @@ namespace
 
     void unset_env(const char *name)
     {
-#if defined(_WIN32)
+#ifdef _WIN32
         _putenv_s(name, "");
 #else
         // NOLINTNEXTLINE: POSIX env API

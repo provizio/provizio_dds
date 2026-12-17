@@ -111,6 +111,81 @@ def test_logging():
     return 0
 
 
+def test_log_callback_contract():
+    """set_log_callback returns the callback it replaced; a callback that raises cannot break the
+    emitter; and with none installed, ERROR goes to stderr and the rest to stdout, prefixed."""
+    import contextlib
+    import io
+
+    from provizio_dds import network_recovery as nr
+
+    def first(level, message):
+        del level, message
+
+    def raising(level, message):
+        raise RuntimeError("a broken logger")
+
+    original = provizio_dds.set_log_callback(first)
+    try:
+        if provizio_dds.set_log_callback(raising) is not first:
+            _log("log_callback_contract: FAIL (the replaced callback was not returned)")
+            return 1
+        nr._emit_log(nr.LogLevel.ERROR, "emitted to a raising callback")  # must not raise
+
+        provizio_dds.set_log_callback(None)
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            nr._emit_log(nr.LogLevel.WARNING, "a warning line")
+            nr._emit_log(nr.LogLevel.ERROR, "an error line")
+        if ("[provizio_dds] a warning line" not in stdout.getvalue()
+                or "[provizio_dds] an error line" not in stderr.getvalue()
+                or "an error line" in stdout.getvalue()):
+            _log(f"log_callback_contract: FAIL (default emitter: stdout={stdout.getvalue()!r}, "
+                 f"stderr={stderr.getvalue()!r})")
+            return 1
+    finally:
+        provizio_dds.set_log_callback(original)
+    _log("log_callback_contract: PASS")
+    return 0
+
+
+def test_poll_interval_env():
+    """PROVIZIO_DDS_NETWORK_RECOVERY_POLL_INTERVAL_SEC takes a positive, finite number of seconds,
+    clamped into its bounds with a warning; anything else falls back to the default, also with a
+    warning."""
+    from provizio_dds import network_recovery as nr
+
+    env_name = "PROVIZIO_DDS_NETWORK_RECOVERY_POLL_INTERVAL_SEC"
+    default = 3.0
+    captured = []
+    original = provizio_dds.set_log_callback(lambda level, message: captured.append(message))
+    cases = (
+        ("0.5", 0.5, None), ("abc", default, "is not a number"), ("nan", default, "not a finite"),
+        ("inf", default, "not a finite"), ("0", default, "not a positive"),
+        ("-2", default, "not a positive"), ("1e-9", nr._MIN_INTERVAL_SEC, "below the minimum"),
+        ("1e9", nr._MAX_INTERVAL_SEC, "exceeds the maximum"),
+    )
+    try:
+        for raw, expected, warning in cases:
+            del captured[:]
+            os.environ[env_name] = raw
+            value = nr._resolve_positive_interval(env_name, default)
+            warned = [message for message in captured if env_name in message]
+            if value != expected or (warning is None) != (not warned) or (
+                    warning is not None and warning not in warned[0]):
+                _log(f"poll_interval_env: FAIL ({raw!r} gave {value}, logged {captured})")
+                return 1
+        del os.environ[env_name]
+        if nr._resolve_positive_interval(env_name, default) != default:
+            _log("poll_interval_env: FAIL (unset is not the default)")
+            return 1
+    finally:
+        os.environ.pop(env_name, None)
+        provizio_dds.set_log_callback(original)
+    _log("poll_interval_env: PASS")
+    return 0
+
+
 def test_env_recovery():
     """resolve_network_recovery_enabled honours explicit ON / OFF
     regardless of env var. Run in its own subprocess so the env-var
@@ -700,13 +775,16 @@ def test_teardown_deferred():
         time.sleep(0.05)
     assert pub_ref() is None, "Publisher wrapper not reclaimed after deferred teardown"
 
-    # Subscriber: same scenario (delete_datareader would self-join too).
+    # Subscriber: same scenario (delete_datareader would self-join too). An explicit reliability,
+    # so that its DataReader exists from construction: a default (match-publisher) subscriber
+    # builds none until a writer appears, and has nothing to defer.
     subscriber = provizio_dds.Subscriber(
         participant,
         "provizio_dds_python_defer_topic",
         provizio_dds.StringPubSubType,
         provizio_dds.String,
         lambda _msg: None,
+        reliability_kind=provizio_dds.RELIABLE_RELIABILITY_QOS,
     )
     sub_ref = weakref.ref(subscriber)
     with provizio_dds._fastdds_callback_scope():
@@ -1267,7 +1345,13 @@ def test_listener_drain_reports_a_stall_until_it_ends():
         quiet = nr.ListenerDrain(stall_warning_period=slice_sec)
         with quiet.scope():
             pass
+        if quiet.is_detached:
+            _log("listener_drain_reports_a_stall_until_it_ends: FAIL (detached before the drain)")
+            return 1
         quiet.detach_and_drain()
+        if not quiet.is_detached:
+            _log("listener_drain_reports_a_stall_until_it_ends: FAIL (not detached after it)")
+            return 1
         if _count(stall_needle) or _count(completion_needle):
             _log("listener_drain_reports_a_stall_until_it_ends: FAIL (a quiet drain logged)")
             return 1
@@ -2290,6 +2374,8 @@ def test_xml_loopback_confinement_parser():
 
 _TESTS = {
     "logging": test_logging,
+    "log_callback_contract": test_log_callback_contract,
+    "poll_interval_env": test_poll_interval_env,
     "xml_loopback_profile_skipped": test_xml_loopback_profile_skipped,
     "xml_loopback_profile_env_on_participates": test_xml_loopback_profile_env_on_participates,
     "xml_loopback_confinement_parser": test_xml_loopback_confinement_parser,

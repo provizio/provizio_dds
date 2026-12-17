@@ -51,7 +51,7 @@
 #include <string>
 #include <thread>
 
-#if defined(__linux__)
+#ifdef __linux__
 #include <cstddef>
 #include <fstream>
 #include <optional>
@@ -99,7 +99,7 @@ namespace
         return 1;
     }
 
-#if defined(__linux__)
+#ifdef __linux__
     // The calling thread's id, as /proc/self/task names it
     std::int64_t current_thread_id()
     {
@@ -119,7 +119,7 @@ namespace
         {
             return std::nullopt;
         }
-#if defined(SYS_futex_time64)
+#ifdef SYS_futex_time64
         const bool is_futex = number == std::to_string(SYS_futex) || number == std::to_string(SYS_futex_time64);
 #else
         const bool is_futex = number == std::to_string(SYS_futex);
@@ -128,7 +128,7 @@ namespace
         {
             return false;
         }
-        char *end = nullptr;
+        char *end = nullptr;  // NOLINT(misc-const-correctness) -- std::strtoull takes a char **
         const std::uintptr_t address = std::strtoull(first_argument.c_str(), &end, 16);
         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast) -- an address, compared as one
         const auto begin = reinterpret_cast<std::uintptr_t>(object);
@@ -199,7 +199,7 @@ int main()
     auto heartbeat_thread = heartbeat_running.get_future();
     std::future<bool> heartbeat;
     {
-        const std::lock_guard<RecursiveTimedMutex> lock{writer->getMutex()};
+        const std::scoped_lock lock{writer->getMutex()};
         heartbeat = std::async(std::launch::async, [writer, proxy, &heartbeat_running] {
             heartbeat_running.set_value(current_thread_id());
             return writer->intraprocess_heartbeat(proxy, /*liveliness=*/true);
@@ -208,7 +208,7 @@ int main()
         {
             return fail("the heartbeat's thread never ran");
         }
-#if defined(__linux__)
+#ifdef __linux__
         const std::int64_t heartbeat_thread_id = heartbeat_thread.get();
         const auto deadline = std::chrono::steady_clock::now() + k_heartbeat_timeout;
         while (true)

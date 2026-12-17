@@ -62,7 +62,7 @@ int main(int argc, char *argv[])
         [&](const std_msgs::msg::Int32 &request) {
     // returns std::future for a delayed response
     // log_prefix capture is required by MSVC but clang considers it unnecessary for constexpr
-#if defined(__clang__)
+#ifdef __clang__
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-lambda-capture"
 #endif
@@ -77,7 +77,7 @@ int main(int argc, char *argv[])
 
                 response.data(value);
 
-                const std::lock_guard<std::mutex> lock{mutex};
+                const std::scoped_lock lock{mutex};
                 ++got_requests;
                 if (got_requests >= requests_expected)
                 {
@@ -87,7 +87,7 @@ int main(int argc, char *argv[])
                 std::cout << log_prefix << "Response sent (" << request.data() << " => " << value << ")" << '\n';
                 return response;
             });
-#if defined(__clang__)
+#ifdef __clang__
 #pragma clang diagnostic pop
 #endif
         },

@@ -27,6 +27,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <iostream>
+#include <limits>
 #include <mutex>
 #include <optional>
 #include <sstream>
@@ -780,7 +781,7 @@ namespace
 
         check(accumulated.size() == 1, "rotation_and_move_simple_no_extrinsics: size");
         const double expected_x = -2;
-        const double expected_y = 1 + 10 * std::sqrt(2.0);
+        const double expected_y = 1 + (10 * std::sqrt(2.0));
         const double expected_z = 3;
         check_near(accumulated[0].position[0], expected_x, default_precision,
                    "rotation_and_move_simple_no_extrinsics: x");
@@ -806,7 +807,7 @@ namespace
 
         check(accumulated.size() == 1, "rotation_and_move_simple_with_extrinsics: size");
         const double expected_x = -2;
-        const double expected_y = 1 + 10 * std::sqrt(2.0);
+        const double expected_y = 1 + (10 * std::sqrt(2.0));
         const double expected_z = 3;
         check_near(accumulated[0].position[0], expected_x, default_precision,
                    "rotation_and_move_simple_with_extrinsics: x");
@@ -1518,8 +1519,8 @@ namespace
                                               const double offset_north_m)
     {
         constexpr double earth_radius = 6378137.0;
-        const double out_lat = lat + (offset_north_m / earth_radius) * (180.0 / pi);
-        const double out_lon = lon + (offset_east_m / earth_radius) * (180.0 / pi) / std::cos(lat * pi / 180.0);
+        const double out_lat = lat + ((offset_north_m / earth_radius) * (180.0 / pi));
+        const double out_lon = lon + ((offset_east_m / earth_radius) * (180.0 / pi) / std::cos(lat * pi / 180.0));
         return {out_lat, out_lon};
     }
 
@@ -1645,7 +1646,7 @@ namespace
         options.on_point_cloud = [&](acc::dds_point_clouds_accumulator &callback_accumulator) {
             const auto count = callback_accumulator.get_points_local_frame_relative().size();
             {
-                const std::lock_guard<std::mutex> lock{callback_mutex};
+                const std::scoped_lock lock{callback_mutex};
                 callback_fired = true;
                 num_accumulated = count;
             }
@@ -1657,7 +1658,7 @@ namespace
             publishers_participant, pointcloud2_topic, provizio::dds::RELIABLE_RELIABILITY_QOS);
         wait_until_matched(pc2_publisher);
         {
-            const std::lock_guard<std::mutex> lock{callback_mutex};
+            const std::scoped_lock lock{callback_mutex};
             check(!callback_fired, "dds_on_pc2_callback: callback fired before anything was published");
         }
 
@@ -1765,6 +1766,68 @@ namespace
         // Enabled Kalman extrapolates ~0.6 s forward at ~10 m/s -> ~25, well past the last fix (19).
         check(local[0].position[0] > last_fix_x + 1.0,
               "dds_kalman: cloud placed at the extrapolated receive-time ego pose, not the stale last fix");
+    }
+
+    // A malformed odometry fix (NaN position) is not taken as a fix under timesync: a cloud buffered before it
+    // is placed between the good fixes bracketing it. Without the check the NaN fix covered the cloud, which
+    // was then placed at NaN, in every order DDS can deliver the cloud and the fixes in. Mirrors the Python
+    // test_odometry_nan_fix_is_dropped_under_timesync.
+    void test_dds_timesync_drops_nan_odometry()
+    {
+        const std::string localization_topic{"rt/test_timesync_nan_odometry_topic"};
+        const std::string pointcloud2_topic{"rt/test_timesync_nan_odometry_pointcloud2_topic"};
+        static constexpr double first_fix_header_s = 10.0;
+        constexpr double cloud_header_s = 10.05;
+        constexpr double nan_fix_header_s = 10.06;
+        constexpr double second_fix_header_s = 10.1;
+        constexpr double expected_x_m = 0.5;
+        constexpr double tolerance_m = 1e-6;
+        static constexpr double clock_step_s = 0.01;
+
+        const auto publishers_participant = provizio::dds::make_domain_participant(test_domain());
+        const auto subscribers_participant = provizio::dds::make_domain_participant(test_domain());
+
+        std::atomic<std::size_t> calls{0};
+        acc::dds_accumulation_options options;
+        options.localization = acc::localization_source::odometry;
+        options.localization_topic = localization_topic;
+        options.pointcloud2_topic = pointcloud2_topic;
+        options.extrinsics_topics.clear();  // ego == radar frame
+        options.accumulation = no_filters_options();
+        options.kalman_localization = true;
+        options.timesync_max_delay_seconds = 100.0;  // never times out during the test
+        options.time_source = [&calls] {
+            return first_fix_header_s + (clock_step_s * static_cast<double>(calls.fetch_add(1)));
+        };
+        const acc::dds_point_clouds_accumulator accumulator{2, options, subscribers_participant};
+
+        const auto localization_publisher = provizio::dds::make_publisher<nav_msgs::msg::OdometryPubSubType>(
+            publishers_participant, localization_topic, provizio::dds::RELIABLE_RELIABILITY_QOS);
+        const auto pc2_publisher = provizio::dds::make_publisher<sensor_msgs::msg::PointCloud2PubSubType>(
+            publishers_participant, pointcloud2_topic, provizio::dds::RELIABLE_RELIABILITY_QOS);
+        wait_until_matched(localization_publisher, pc2_publisher);
+
+        publish_odometry(*localization_publisher, acc::rigid_transform{{0, 0, 0}, {0, 0, 0}},
+                         "provizio_radar_front_center", "test_world", first_fix_header_s);
+        // A cloud received before any localization is dropped, so let the first fix land first.
+        for (int waited = 0; calls.load() < 1 && waited < max_wait_polls; ++waited)
+        {
+            std::this_thread::sleep_for(wait_poll_interval);
+        }
+        check(calls.load() >= 1, "dds_timesync_nan: the first fix was processed");
+
+        publish_pc2(*pc2_publisher, radar_points{radar_frame_origin_point}, "test_radar", cloud_header_s);
+        publish_odometry(*localization_publisher,
+                         acc::rigid_transform{{std::numeric_limits<double>::quiet_NaN(), 0, 0}, {0, 0, 0}},
+                         "provizio_radar_front_center", "test_world", nan_fix_header_s);
+        publish_odometry(*localization_publisher, acc::rigid_transform{{1, 0, 0}, {0, 0, 0}},
+                         "provizio_radar_front_center", "test_world", second_fix_header_s);
+
+        wait_for_accumulated_points(accumulator, 1);
+        const auto local = accumulator.get_points_local_frame_relative();
+        check(local.size() == 1, "dds_timesync_nan: one accumulated point");
+        check(std::abs(local[0].position[0] - expected_x_m) < tolerance_m,
+              "dds_timesync_nan: the cloud placed between the good fixes, not at the NaN one");
     }
 
     // Verifies end-to-end timesync buffering and exact placement at covering localization.
@@ -2567,6 +2630,10 @@ int main(int argc, const char *argv[])
         else if (subcommand == "dds_kalman_localization")
         {
             test_dds_kalman_localization();
+        }
+        else if (subcommand == "dds_timesync_drops_nan_odometry")
+        {
+            test_dds_timesync_drops_nan_odometry();
         }
         else if (subcommand == "dds_timesync_buffered_then_covered")
         {

@@ -120,7 +120,7 @@ namespace provizio::dds::detail
     network_recovery_coordinator::~network_recovery_coordinator()
     {
         {
-            const std::lock_guard<std::mutex> lock{coalescer_mutex};
+            const std::scoped_lock lock{coalescer_mutex};
             stop_requested = true;
         }
         coalescer_cv.notify_all();
@@ -153,7 +153,7 @@ namespace provizio::dds::detail
         std::string snapshot_warning;
 
         {
-            const std::lock_guard<std::mutex> lock{registry_mutex};
+            const std::scoped_lock lock{registry_mutex};
 
             // Garbage-collect expired entries inline; the registry is small and walked
             // on every reset, so amortised this is cheaper than a periodic sweep.
@@ -180,7 +180,7 @@ namespace provizio::dds::detail
             // first and the event fired in between, the snapshot would already
             // reflect the post-event state — the change would silently be lost
             // unless another future event fires.
-            const std::lock_guard<std::mutex> monitor_lock{monitor_mutex};
+            const std::scoped_lock monitor_lock{monitor_mutex};
             // The joinable() check is load-bearing, not belt-and-braces: after a monitor
             // reopen failure in ensure_monitor_alive(), `monitor` is null while the
             // coalescer thread is alive and JOINABLE — re-initialising here would then
@@ -214,7 +214,7 @@ namespace provizio::dds::detail
                     if (coalescer_thread.joinable())
                     {
                         {
-                            const std::lock_guard<std::mutex> coalescer_lock{coalescer_mutex};
+                            const std::scoped_lock coalescer_lock{coalescer_mutex};
                             stop_requested = true;
                         }
                         coalescer_cv.notify_all();
@@ -231,7 +231,7 @@ namespace provizio::dds::detail
                     // whose timestamps are long past, consumes it at once, and rebuilds every
                     // participant in the process for a change that was already over.
                     {
-                        const std::lock_guard<std::mutex> coalescer_lock{coalescer_mutex};
+                        const std::scoped_lock coalescer_lock{coalescer_mutex};
                         stop_requested = false;
                         has_pending_burst = false;
                         reset_in_progress = false;
@@ -309,7 +309,7 @@ namespace provizio::dds::detail
         // caller wait_for_idle()s for completion. Out-of-line / exported for the
         // same reason as inject_kernel_event_for_test.
         {
-            const std::lock_guard<std::mutex> lock{coalescer_mutex};
+            const std::scoped_lock lock{coalescer_mutex};
             const auto now = std::chrono::steady_clock::now();
             first_event_time = now - max_debounce;
             last_event_time = now - max_debounce;
@@ -349,7 +349,7 @@ namespace provizio::dds::detail
         // Under test_override_mutex because idle-only is not enough: on_kernel_event reads
         // this through current_snapshot before taking coalescer_mutex, and no wait_for_idle
         // can stop the kernel delivering an event. See the member's declaration.
-        const std::lock_guard<std::mutex> lock{test_override_mutex};
+        const std::scoped_lock lock{test_override_mutex};
         forced_enumeration_failure_for_test = fail;
     }
 
@@ -357,7 +357,7 @@ namespace provizio::dds::detail
     {
         // Under test_override_mutex: idle-only by contract, but the contract cannot cover
         // a kernel event arriving mid-write. See the member's declaration.
-        const std::lock_guard<std::mutex> lock{test_override_mutex};
+        const std::scoped_lock lock{test_override_mutex};
         forced_snapshot_for_test = std::move(snapshot);
     }
 
@@ -373,7 +373,7 @@ namespace provizio::dds::detail
         bool enumeration_failed = false;
         std::optional<address_snapshot> forced_snapshot;
         {
-            const std::lock_guard<std::mutex> lock{test_override_mutex};
+            const std::scoped_lock lock{test_override_mutex};
             enumeration_failed = forced_enumeration_failure_for_test;
             if (!enumeration_failed)
             {
@@ -469,13 +469,13 @@ namespace provizio::dds::detail
 
     bool network_recovery_coordinator::kill_monitor_for_test()
     {
-        const std::lock_guard<std::mutex> lock{monitor_mutex};
+        const std::scoped_lock lock{monitor_mutex};
         return monitor && monitor->kill_for_test();
     }
 
     bool network_recovery_coordinator::monitor_alive_for_test()
     {
-        const std::lock_guard<std::mutex> lock{monitor_mutex};
+        const std::scoped_lock lock{monitor_mutex};
         return monitor && monitor->is_alive();
     }
 
@@ -483,7 +483,7 @@ namespace provizio::dds::detail
     {
         const auto now = std::chrono::steady_clock::now();
         {
-            const std::lock_guard<std::mutex> lock{coalescer_mutex};
+            const std::scoped_lock lock{coalescer_mutex};
             if (!has_pending_burst)
             {
                 first_event_time = now;
@@ -519,7 +519,7 @@ namespace provizio::dds::detail
         // host would spend one full enumeration on every event of the burst.
         bool burst_start_wanted = false;
         {
-            const std::lock_guard<std::mutex> lock{coalescer_mutex};
+            const std::scoped_lock lock{coalescer_mutex};
             burst_start_wanted =
                 has_pending_burst && !burst_start_valid && burst_start_read_attempts < max_burst_start_read_attempts;
             if (burst_start_wanted)
@@ -535,7 +535,7 @@ namespace provizio::dds::detail
             // than an empty one: run_reset() would otherwise see every address as having
             // "returned" during the burst and rebuild for it.
             auto start_snapshot = current_snapshot();
-            const std::lock_guard<std::mutex> lock{coalescer_mutex};
+            const std::scoped_lock lock{coalescer_mutex};
             // Guard against a racing coalescer having already consumed this burst.
             if (start_snapshot && has_pending_burst && !burst_start_valid)
             {
@@ -757,7 +757,7 @@ namespace provizio::dds::detail
             // callback that calls wait_for_idle() deadlock on this non-recursive mutex.
             std::string give_up_warning;
             {
-                const std::lock_guard<std::mutex> lock{coalescer_mutex};
+                const std::scoped_lock lock{coalescer_mutex};
                 if (has_pending_burst)
                 {
                     // A newer burst is already pending and owns the state below; it will take
@@ -816,7 +816,7 @@ namespace provizio::dds::detail
         {
             // The read succeeded, so the bound is spent on the NEXT burst that needs it,
             // not on whatever this one inherited.
-            const std::lock_guard<std::mutex> lock{coalescer_mutex};
+            const std::scoped_lock lock{coalescer_mutex};
             burst_end_read_retries = 0;
         }
         const auto &new_snapshot = *captured;
@@ -946,7 +946,7 @@ namespace provizio::dds::detail
         // reset, so a participant being destroyed concurrently isn't blocked.
         std::vector<std::shared_ptr<domain_participant>> live_participants;
         {
-            const std::lock_guard<std::mutex> lock{registry_mutex};
+            const std::scoped_lock lock{registry_mutex};
             live_participants.reserve(registered_participants.size());
             for (const auto &weak : registered_participants)
             {
@@ -1082,7 +1082,7 @@ namespace provizio::dds::detail
 
     bool network_recovery_coordinator::any_participant_needs_retry()
     {
-        const std::lock_guard<std::mutex> lock{registry_mutex};
+        const std::scoped_lock lock{registry_mutex};
         return std::any_of(registered_participants.begin(), registered_participants.end(),
                            [](const std::weak_ptr<domain_participant> &weak) {
                                const auto strong = weak.lock();
@@ -1099,7 +1099,7 @@ namespace provizio::dds::detail
         std::string reopen_error;
 
         {
-            const std::lock_guard<std::mutex> lock{monitor_mutex};
+            const std::scoped_lock lock{monitor_mutex};
             if (monitor && monitor->is_alive())
             {
                 return;

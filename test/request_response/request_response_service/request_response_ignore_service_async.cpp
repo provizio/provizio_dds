@@ -45,7 +45,7 @@ int main()
     auto service = provizio::dds::make_service<std_msgs::msg::Int32PubSubType, std_msgs::msg::Int64PubSubType>(
         participant, service_name,
         [&](const std_msgs::msg::Int32 &request) {
-            const std::lock_guard<std::mutex> lock{mutex};
+            const std::scoped_lock lock{mutex};
             ++got_requests;
             if (got_requests >= requests_expected)
             {

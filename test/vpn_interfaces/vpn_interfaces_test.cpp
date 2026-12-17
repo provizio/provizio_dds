@@ -26,7 +26,7 @@
 #include <unordered_set>
 #include <vector>
 
-#if !defined(_WIN32)
+#ifndef _WIN32
 #include <arpa/inet.h>
 #include <ifaddrs.h>
 #include <net/if.h>
@@ -36,7 +36,7 @@
 #include "provizio/dds/detail/address_snapshot.h"
 #include "provizio/dds/detail/vpn_interfaces.h"
 
-#if !defined(_WIN32)
+#ifndef _WIN32
 // A library-private header, reached through the src/ include directory this test target
 // is given. Its blocklist-shaping helper is a template with no exported symbol, and the
 // two backends that instantiate it (Linux and macOS) feed it the host's real interfaces
@@ -75,7 +75,7 @@ namespace
 
     void set_env(const char *name, const char *value)
     {
-#if defined(_WIN32)
+#ifdef _WIN32
         _putenv_s(name, value);
 #else
         // NOLINTNEXTLINE: POSIX env API
@@ -85,7 +85,7 @@ namespace
 
     void unset_env(const char *name)
     {
-#if defined(_WIN32)
+#ifdef _WIN32
         _putenv_s(name, "");
 #else
         // NOLINTNEXTLINE: POSIX env API
@@ -104,7 +104,7 @@ namespace
     std::unordered_set<std::string> host_vpn_addresses_by_name()
     {
         std::unordered_set<std::string> addresses;
-#if !defined(_WIN32)
+#ifndef _WIN32
         ifaddrs *head = nullptr;
         if (::getifaddrs(&head) != 0)
         {
@@ -201,7 +201,7 @@ namespace
     provizio::dds::detail::interface_identity tunnel_identity()
     {
         provizio::dds::detail::interface_identity identity;
-#if defined(_WIN32)
+#ifdef _WIN32
         // Windows names devices by GUID, so the classifier reads the friendly name and the
         // driver description; IF_TYPE_TUNNEL is the platform's own signal.
         identity.name = "{00000000-0000-0000-0000-provizio-test}";
@@ -223,7 +223,7 @@ namespace
     provizio::dds::detail::interface_identity ordinary_identity()
     {
         provizio::dds::detail::interface_identity identity;
-#if defined(_WIN32)
+#ifdef _WIN32
         identity.name = "{11111111-1111-1111-1111-provizio-test}";
         identity.friendly_name = "Ethernet 2";
         identity.description = "Intel(R) Ethernet Connection I219-LM";
@@ -242,7 +242,7 @@ namespace
     provizio::dds::detail::interface_identity virtual_identity()
     {
         provizio::dds::detail::interface_identity identity;
-#if defined(_WIN32)
+#ifdef _WIN32
         identity.name = "{22222222-2222-2222-2222-provizio-test}";
         identity.friendly_name = "vEthernet (WSL)";
         identity.description = "Hyper-V Virtual Ethernet Adapter";
@@ -299,7 +299,7 @@ namespace
             passed &= EXPECT(!provizio::dds::detail::is_vpn_interface_name(ordinary_name));
         }
 
-#if defined(__linux__)
+#ifdef __linux__
         // rtnetlink IFLA_INFO_KIND is what identifies a tunnel whose name follows no
         // convention (a renamed wg device, an xfrm interface); physical Ethernet and
         // Wi-Fi report no kind at all, and container plumbing reports its own kinds.
@@ -494,7 +494,7 @@ namespace
         return passed ? 0 : 1;
     }
 
-#if !defined(_WIN32)
+#ifndef _WIN32
     // Case: which of a walk's entries become blocklist entries, and in what form. The
     // shaping is a template fed by the Linux and macOS backends from getifaddrs, so on a
     // CI runner -- none of which has a tunnel up -- every other test of the blocklist sees
@@ -593,7 +593,7 @@ namespace
         return passed ? 0 : 1;
     }
 
-#if defined(__linux__)
+#ifdef __linux__
     // Case: a real interface-kind lookup failure reaches the participant's log, naming the way
     // out. The Python suite pinned this from the start; the C++ one pinned only the flag, so
     // deleting the whole warning block from refresh_vpn_interface_blocklist left every C++ case
@@ -623,7 +623,7 @@ namespace
             [&warnings, &warnings_mutex](provizio::dds::log_level level, std::string_view message) {
                 if (level == provizio::dds::log_level::warning)
                 {
-                    const std::lock_guard<std::mutex> lock{warnings_mutex};
+                    const std::scoped_lock lock{warnings_mutex};
                     warnings.emplace_back(message);
                 }
             });
@@ -638,7 +638,7 @@ namespace
 
         std::string reported;
         {
-            const std::lock_guard<std::mutex> lock{warnings_mutex};
+            const std::scoped_lock lock{warnings_mutex};
             for (const auto &message : warnings)
             {
                 if (message.find("could not read this host's interface kinds") != std::string::npos)
@@ -1109,7 +1109,7 @@ namespace
         {
             const std::string text{name};
             const bool is_kind =
-#if defined(__linux__)
+#ifdef __linux__
                 provizio::dds::detail::is_vpn_interface_kind(text);
 #else
                 // Only Linux has an interface "kind"; reported as 0 elsewhere so the
@@ -1239,7 +1239,7 @@ int main(int argc, char **argv)
     {
         return test_blocklist_override_named();
     }
-#if !defined(_WIN32)
+#ifndef _WIN32
     if (subcommand == "blocklist_entries_from_walk")
     {
         return test_blocklist_entries_from_walk();
@@ -1257,7 +1257,7 @@ int main(int argc, char **argv)
     {
         return test_interface_kind_lookup_failure_reported();
     }
-#if defined(__linux__)
+#ifdef __linux__
     if (subcommand == "interface_kind_lookup_failure_warns")
     {
         return test_interface_kind_lookup_failure_warns();

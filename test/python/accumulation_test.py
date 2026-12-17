@@ -15,7 +15,8 @@
 # limitations under the License.
 
 import provizio_dds
-from math import radians, isclose, sqrt, pi, cos
+from math import radians, isclose, isfinite, sqrt, pi, cos
+import os
 import time
 import threading
 from typing import List
@@ -29,6 +30,9 @@ import provizio_test_domain
 # corrupts the tests. Loopback confinement cannot exclude a publisher on the same board, so a per-process domain is
 # needed to give each test its own discovery space (it also isolates against any concurrent run on another host).
 # Which domains are eligible, and why not just 1..200, is in provizio_test_domain.py.
+# Every participant of this file is on TEST_DOMAIN, the fake-clock accumulators' too: they are fed
+# by direct calls, but subscribe to the standard topics, which resident software on domain 0
+# publishes.
 TEST_DOMAIN = provizio_test_domain.random_test_domain()
 
 
@@ -2182,6 +2186,7 @@ def test_kalman_localization_predicts_at_pointcloud_receive_time():
             point_filter=None,
             kalman_localization=kalman,
             time_source=lambda: clock["t"],
+            dds_domain_participant=provizio_dds.make_domain_participant(TEST_DOMAIN),
         )
         t = 0.0
         for _ in range(20):  # ego x = 10*t, constant 10 m/s; rate converges after warm-up
@@ -2246,6 +2251,7 @@ def test_kalman_localization_get_points_ego_relative_uses_predicted_query_pose()
             point_filter=None,
             kalman_localization=kalman,
             time_source=lambda: clock["t"],
+            dds_domain_participant=provizio_dds.make_domain_participant(TEST_DOMAIN),
         )
         t = 0.0
         for _ in range(n_fixes):
@@ -2347,6 +2353,7 @@ def test_timesync_buffers_until_covering_localization():
         kalman_localization=True,
         timesync_max_delay_seconds=1.0,   # long timeout so it never fires during this test
         time_source=lambda: clock["t"],
+        dds_domain_participant=provizio_dds.make_domain_participant(TEST_DOMAIN),
     )
 
     H_last, last_fix_x = _feed_odometry_warm_up(acc, clock, n_fixes=n_fixes, v=v,
@@ -2422,6 +2429,7 @@ def test_timesync_timeout_releases_with_extrapolation():
         kalman_localization=True,
         timesync_max_delay_seconds=max_delay,
         time_source=lambda: clock["t"],
+        dds_domain_participant=provizio_dds.make_domain_participant(TEST_DOMAIN),
     )
 
     H_last, last_fix_x = _feed_odometry_warm_up(acc, clock, n_fixes=n_fixes, v=v,
@@ -2494,6 +2502,7 @@ def test_timesync_off_accumulates_immediately():
         kalman_localization=True,
         timesync_max_delay_seconds=0.0,
         time_source=lambda: clock["t"],
+        dds_domain_participant=provizio_dds.make_domain_participant(TEST_DOMAIN),
     )
 
     H_last, _ = _feed_odometry_warm_up(acc, clock, n_fixes=n_fixes, v=v,
@@ -2551,6 +2560,7 @@ def test_timesync_on_point_cloud_callback_fires_at_release():
         kalman_localization=True,
         timesync_max_delay_seconds=0.3,   # short but won't expire during the test
         time_source=lambda: clock["t"],
+        dds_domain_participant=provizio_dds.make_domain_participant(TEST_DOMAIN),
         on_point_cloud=on_point_cloud,
     )
 
@@ -2633,6 +2643,7 @@ def test_timesync_interpolates_between_fixes():
         kalman_localization=True,
         timesync_max_delay_seconds=2.0,   # long timeout — won't fire during this test
         time_source=lambda: clock["t"],
+        dds_domain_participant=provizio_dds.make_domain_participant(TEST_DOMAIN),
     )
 
     # Warm-up fixes so the filter has an estimate
@@ -2729,6 +2740,7 @@ def test_timesync_interpolates_orientation():
         kalman_localization=True,
         timesync_max_delay_seconds=2.0,   # long timeout — won't fire during this test
         time_source=lambda: clock["t"],
+        dds_domain_participant=provizio_dds.make_domain_participant(TEST_DOMAIN),
     )
 
     # Warm-up fixes (origin, yaw 0) so the filter has an estimate
@@ -2818,6 +2830,7 @@ def test_timesync_drops_out_of_order_fix():
         kalman_localization=True,
         timesync_max_delay_seconds=2.0,
         time_source=lambda: clock["t"],
+        dds_domain_participant=provizio_dds.make_domain_participant(TEST_DOMAIN),
     )
 
     H_last, _ = _feed_odometry_warm_up(acc, clock, n_fixes=n_warm_up, v=v,
@@ -2934,6 +2947,7 @@ def test_timesync_stale_cloud_uses_previous_fix():
         kalman_localization=True,
         timesync_max_delay_seconds=5.0,   # long timeout — must not fire during setup
         time_source=lambda: clock["t"],
+        dds_domain_participant=provizio_dds.make_domain_participant(TEST_DOMAIN),
     )
 
     H_last, _ = _feed_odometry_warm_up(acc, clock, n_fixes=n_warm_up, v=v,
@@ -3005,3 +3019,520 @@ def test_timesync_stale_cloud_uses_previous_fix():
 
 
 test_timesync_stale_cloud_uses_previous_fix()
+
+
+# ---------------------------------------------------------------------------
+# The default point filter, LocalizationFilter edge cases and orientation
+# interpolation edge cases -- pure computation, no DDS traffic.
+# ---------------------------------------------------------------------------
+
+def _radar_point(ground_relative_radial_velocity: float) -> List[float]:
+    """A radar point at the origin with a high SNR and the given ground-relative velocity."""
+    return [0.0, 0.0, 0.0, 0.0, 10.0, ground_relative_radial_velocity]
+
+
+def test_is_point_static_threshold():
+    """is_point_static keeps points slower than 2 m/s relative to the ground, either direction;
+    a NaN velocity (the field absent from the source cloud) is not static, as in C++."""
+    is_point_static = provizio_dds.accumulation.is_point_static
+    for velocity, expected in ((0.0, True), (1.99, True), (-1.99, True), (2.0, False),
+                               (-2.0, False), (15.0, False), (float("nan"), False)):
+        assert is_point_static(_radar_point(velocity)) == expected, (
+            f"is_point_static at {velocity} m/s: expected {expected}"
+        )
+
+
+test_is_point_static_threshold()
+
+
+def test_default_point_filter_keeps_static_points():
+    """With no point_filter given, the accumulator keeps only static points once a frame is
+    filtered -- straight away with max_frames_without_filter=0."""
+    accumulator = provizio_dds.accumulation.PointCloudsAccumulator(
+        max_frames_per_radar=5, snr_threshold=0, max_frames_without_filter=0,
+        allow_no_extrinsics=True,
+    )
+    accumulator.accumulate(
+        "test_radar",
+        [_radar_point(velocity) for velocity in (0.5, 3.0, float("nan"), -1.0, -2.5)],
+        provizio_dds.accumulation.RigidTransform(),
+    )
+
+    kept = sorted(point.ground_relative_velocity
+                  for point in accumulator.get_points_local_frame_relative())
+    assert kept == [-1.0, 0.5], f"Expected the two static points, got velocities {kept}"
+
+
+test_default_point_filter_keeps_static_points()
+
+
+def _pose_x(transform) -> float:
+    """The x of a RigidTransform's translation."""
+    return transform.translation()[0]
+
+
+def test_localization_filter_reset_and_nan_updates():
+    """Before its first fix the filter predicts the identity; a NaN fix is dropped without
+    touching the estimate; reset() discards the estimate, and the next fix re-initializes it."""
+    RigidTransform = provizio_dds.accumulation.RigidTransform
+    localization_filter = provizio_dds.accumulation.LocalizationFilter()
+
+    assert not localization_filter.has_estimate(), "a fresh filter must have no estimate"
+    assert _pose_x(localization_filter.predict(5.0)) == 0.0, "no estimate predicts the identity"
+    localization_filter.update(0.0, RigidTransform([float("nan"), 0.0, 0.0], [0.0, 0.0, 0.0]))
+    assert not localization_filter.has_estimate(), "a NaN first fix must not initialize the filter"
+
+    for step in range(10):
+        localization_filter.update(
+            step * 0.1, RigidTransform([step * 1.0, 0.0, 0.0], [0.0, 0.0, 0.0])
+        )
+    before = _pose_x(localization_filter.predict(1.0))
+    localization_filter.update(1.0, RigidTransform([float("nan"), 0.0, 0.0], [0.0, 0.0, 0.0]))
+    after = _pose_x(localization_filter.predict(1.0))
+    assert after == before, f"a NaN fix changed the estimate: {before} -> {after}"
+    assert isclose(before, 10.0, abs_tol=0.5), f"10 m/s for 1 s should predict x ~ 10, got {before}"
+
+    localization_filter.reset()
+    assert not localization_filter.has_estimate(), "reset() must discard the estimate"
+    assert _pose_x(localization_filter.predict(2.0)) == 0.0, "after reset() predicts the identity"
+    localization_filter.update(2.0, RigidTransform([-7.0, 0.0, 0.0], [0.0, 0.0, 0.0]))
+    re_initialized = _pose_x(localization_filter.predict(3.0))
+    assert re_initialized == -7.0, f"re-initialized with no rate: expected -7, got {re_initialized}"
+
+
+test_localization_filter_reset_and_nan_updates()
+
+
+def test_slerp_quaternion_edge_cases():
+    """The slerp takes the short way round for opposite-signed quaternions (one rotation), clamps a
+    dot product rounding above 1, and falls back to the identity for zero quaternions."""
+    slerp = provizio_dds.accumulation._slerp_quaternion
+    yaw_90 = (cos(pi / 4), 0.0, 0.0, sqrt(0.5))
+    negated = tuple(-component for component in yaw_90)
+
+    halfway = slerp(yaw_90, negated, 0.5)
+    assert isclose(abs(float(halfway[0])), cos(pi / 4), abs_tol=1e-9) and isclose(
+        abs(float(halfway[3])), sqrt(0.5), abs_tol=1e-9
+    ), f"q and -q are one rotation, the slerp between them must be it: {halfway}"
+
+    over_unit = (1.0 + 1e-12, 0.0, 0.0, 0.0)
+    parallel = slerp(over_unit, over_unit, 0.3)
+    assert isclose(float(parallel[0]), 1.0, abs_tol=1e-9), f"Got {parallel}"
+
+    zero = slerp((0.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0), 0.5)
+    assert [float(component) for component in zero] == [1.0, 0.0, 0.0, 0.0], f"Got {zero}"
+
+
+test_slerp_quaternion_edge_cases()
+
+
+def test_interpolate_pose_between_fixes_of_one_time():
+    """Two fixes of one header time cannot be interpolated between: the first one is used."""
+    RigidTransform = provizio_dds.accumulation.RigidTransform
+    first = (5.0, RigidTransform([1.0, 0.0, 0.0], [0.0, 0.0, 0.0]))
+    second = (5.0, RigidTransform([9.0, 0.0, 0.0], [0.0, 0.0, 0.0]))
+
+    pose = provizio_dds.accumulation._interpolate_pose(first, second, 7.0)
+
+    assert _pose_x(pose) == 1.0, f"Expected the first fix (x=1), got x={_pose_x(pose)}"
+
+
+test_interpolate_pose_between_fixes_of_one_time()
+
+
+def test_odometry_nan_fix_is_dropped():
+    """A malformed odometry fix (NaN position) is dropped by the Kalman filter, as in C++: the
+    accumulator neither raises nor loses its estimate, and clouds keep being placed from it."""
+    clock = {"t": 0.0}
+    acc = provizio_dds.accumulation.DDSPointCloudsAccumulator(
+        max_frames_per_radar=5,
+        localization_topic="rt/test_odometry_nan_fix",
+        localization_extrinsics_topic=None,
+        extrinsics_topics=[],
+        snr_threshold=0,
+        point_filter=None,
+        kalman_localization=True,
+        time_source=lambda: clock["t"],
+        dds_domain_participant=provizio_dds.make_domain_participant(TEST_DOMAIN),
+    )
+    _feed_odometry_warm_up(acc, clock, n_fixes=10, v=10.0, base_header=0.0, dt=0.1)
+
+    clock["t"] = 1.0
+    malformed = _make_odometry_message(
+        provizio_dds.accumulation.RigidTransform(), header_stamp_s=1.0
+    )
+    malformed.pose().pose().position().x(float("nan"))
+    acc._on_odometry(malformed)
+    acc._on_point_cloud(_make_pc2_message([[0.0, 0.0, 0.0, 0.0, 0.0, 0.0]], "test_radar"))
+
+    points = acc.get_points_local_frame_relative()
+    assert len(points) == 1, f"expected the cloud to be accumulated, got {len(points)} points"
+    placed_x = points[0].position[0]
+    assert isclose(placed_x, 10.0, abs_tol=0.5), (
+        f"the cloud must be placed from the estimate kept through the NaN fix (x ~ 10): {placed_x}"
+    )
+
+
+test_odometry_nan_fix_is_dropped()
+
+
+# ---------------------------------------------------------------------------
+# NavSatFix localization, extrinsics arriving late, and no localization at all -- fed by direct
+# calls on a fake clock, as the timesync cases above.
+# ---------------------------------------------------------------------------
+
+GNSS_ORIGIN = (53.3498, -6.2603)
+
+
+def _make_nav_sat_fix_message(east_m: float, frame_id: str = "test_gnss",
+                              header_stamp_s: float = 0.0, latitude: float = None):
+    """A NavSatFix east_m metres east of GNSS_ORIGIN (or at the given latitude, e.g. NaN)."""
+    lat, lon = lat_lon_plus_offset(GNSS_ORIGIN[0], GNSS_ORIGIN[1], east_m, 0.0)
+    stamp_sec = int(header_stamp_s)
+    message = provizio_dds.NavSatFix()
+    message.header(provizio_dds.point_cloud2.make_header(
+        stamp_sec, int((header_stamp_s - stamp_sec) * 1e9), frame_id))
+    message.latitude(lat if latitude is None else latitude)
+    message.longitude(lon)
+    message.altitude(0.0)
+    return message
+
+
+def _make_transform_stamped(frame_id: str, translation):
+    """A TransformStamped placing frame_id at the translation, unrotated."""
+    vector = provizio_dds.Vector3()
+    vector.x(translation[0])
+    vector.y(translation[1])
+    vector.z(translation[2])
+    rotation = provizio_dds.Quaternion()
+    rotation.w(1.0)
+    transform = provizio_dds.Transform()
+    transform.translation(vector)
+    transform.rotation(rotation)
+    message = provizio_dds.TransformStamped()
+    message.header(provizio_dds.point_cloud2.make_header(0, 0, "test_world"))
+    message.child_frame_id(frame_id)
+    message.transform(transform)
+    return message
+
+
+def _fake_clock_accumulator(clock, name: str, **kwargs):
+    """A DDSPointCloudsAccumulator on TEST_DOMAIN and topics of its own, timed by clock["t"]."""
+    options = dict(
+        max_frames_per_radar=10,
+        localization_topic=f"rt/{name}_localization",
+        localization_extrinsics_topic=None,
+        pointcloud2_topic=f"rt/{name}_pc2",
+        extrinsics_topics=[],
+        snr_threshold=0,
+        point_filter=None,
+        time_source=lambda: clock["t"],
+        dds_domain_participant=provizio_dds.make_domain_participant(TEST_DOMAIN),
+    )
+    options.update(kwargs)
+    return provizio_dds.accumulation.DDSPointCloudsAccumulator(**options)
+
+
+def _placed_x(acc) -> List[float]:
+    """The x of every accumulated point, in the local frame, in accumulation order."""
+    return [point.position[0] for point in acc.get_points_local_frame_relative()]
+
+
+def test_nav_sat_fix_drops_unusable_fixes():
+    """Before any usable fix nothing is placed and ego-relative points are empty; a NaN fix is not
+    one, and a fix from another frame than the first usable one is dropped."""
+    clock = {"t": 0.0}
+    acc = _fake_clock_accumulator(clock, "test_nav_sat_fix_unusable",
+                                  localization_type=provizio_dds.NavSatFix,
+                                  kalman_localization=False)
+    cloud = _make_pc2_message([[0.0, 0.0, 0.0, 0.0, 0.0, 0.0]], "test_radar")
+
+    acc._on_point_cloud(cloud)
+    assert acc.get_points_ego_relative() == [], "ego-relative points before any localization"
+    acc._on_nav_sat_fix(_make_nav_sat_fix_message(0.0, latitude=float("nan")))
+    acc._on_point_cloud(cloud)
+    assert _placed_x(acc) == [], f"a cloud was placed without a usable fix: {_placed_x(acc)}"
+
+    acc._on_nav_sat_fix(_make_nav_sat_fix_message(0.0, frame_id="gnss_a"))
+    acc._on_nav_sat_fix(_make_nav_sat_fix_message(100.0, frame_id="gnss_b"))
+    acc._on_point_cloud(cloud)
+    acc._on_nav_sat_fix(_make_nav_sat_fix_message(10.0, frame_id="gnss_a"))
+    acc._on_point_cloud(cloud)
+
+    placed = _placed_x(acc)
+    assert len(placed) == 2 and isclose(placed[0], 0.0, abs_tol=0.01) and isclose(
+        placed[1], 10.0, abs_tol=0.05), f"expected x=0 and x=10 (gnss_b ignored): {placed}"
+    assert len(acc.get_points_ego_relative()) == 2, "ego-relative points once localized"
+
+
+test_nav_sat_fix_drops_unusable_fixes()
+
+
+def test_nav_sat_fix_kalman_predicts_at_receive_time():
+    """With the Kalman filter and no timesync, a cloud is placed where the fixes' motion puts the
+    ego when the cloud is received."""
+    clock = {"t": 0.0}
+    acc = _fake_clock_accumulator(clock, "test_nav_sat_fix_kalman",
+                                  localization_type=provizio_dds.NavSatFix)
+    for step in range(20):
+        clock["t"] = step * 0.1
+        acc._on_nav_sat_fix(_make_nav_sat_fix_message(step * 1.0))  # 10 m/s east
+    clock["t"] = 1.9 + 0.5
+    acc._on_point_cloud(_make_pc2_message([[0.0, 0.0, 0.0, 0.0, 0.0, 0.0]], "test_radar"))
+
+    placed = _placed_x(acc)
+    assert len(placed) == 1 and isclose(placed[0], 24.0, abs_tol=1.0), (
+        f"expected the cloud at the predicted x ~ 24 (19 m + 0.5 s at 10 m/s), got {placed}"
+    )
+
+
+test_nav_sat_fix_kalman_predicts_at_receive_time()
+
+
+def test_nav_sat_fix_timesync_releases_on_covering_fix():
+    """Under timesync a cloud waits for the fix covering its timestamp, an older fix arriving late
+    is dropped, and the cloud is placed between the two fixes bracketing it, firing on_point_cloud
+    when released."""
+    clock = {"t": 0.0}
+    released = []
+    acc = _fake_clock_accumulator(clock, "test_nav_sat_fix_timesync",
+                                  localization_type=provizio_dds.NavSatFix,
+                                  timesync_max_delay_seconds=5.0,
+                                  on_point_cloud=lambda accumulator: released.append(1))
+    for header, east in ((100.0, 0.0), (100.1, 1.0)):
+        clock["t"] = header
+        acc._on_nav_sat_fix(_make_nav_sat_fix_message(east, header_stamp_s=header))
+    clock["t"] = 100.2
+    acc._on_point_cloud(_make_pc2_message([[0.0, 0.0, 0.0, 0.0, 0.0, 0.0]], "test_radar",
+                                          header_stamp_s=100.15))
+    assert _placed_x(acc) == [] and released == [], "the uncovered cloud was not held back"
+
+    acc._on_nav_sat_fix(_make_nav_sat_fix_message(50.0, header_stamp_s=100.05))  # out of order
+    clock["t"] = 100.25
+    acc._on_nav_sat_fix(_make_nav_sat_fix_message(2.0, header_stamp_s=100.2))
+
+    placed = _placed_x(acc)
+    assert len(placed) == 1 and isclose(placed[0], 1.5, abs_tol=0.05), (
+        f"expected the cloud between the 100.1 and 100.2 fixes (x ~ 1.5), got {placed}"
+    )
+    assert released == [1], f"on_point_cloud fired {len(released)} times on release"
+    assert len(acc.get_points_ego_relative()) == 1, "ego-relative points under timesync"
+
+
+test_nav_sat_fix_timesync_releases_on_covering_fix()
+
+
+def test_nav_sat_fix_late_extrinsics_re_place_accumulated_clouds():
+    """Extrinsics of the GNSS antenna arriving after clouds were placed (as if the antenna were the
+    ego) re-place those clouds: an antenna 1 m above the ego lowers them by 1 m."""
+    clock = {"t": 0.0}
+    acc = _fake_clock_accumulator(clock, "test_nav_sat_fix_late_extrinsics",
+                                  localization_type=provizio_dds.NavSatFix,
+                                  kalman_localization=False,
+                                  extrinsics_topics="rt/test_nav_sat_fix_late_extrinsics_tf")
+    assert not acc.no_extrinsics, "a single extrinsics topic given as a str was not taken"
+    acc._on_extrinsics("rt/test_nav_sat_fix_late_extrinsics_tf",
+                       _make_transform_stamped("test_radar", (0.0, 0.0, 0.0)))
+    for east in (0.0, 1.0):
+        acc._on_nav_sat_fix(_make_nav_sat_fix_message(east))
+    acc._on_point_cloud(_make_pc2_message([[0.0, 0.0, 0.0, 0.0, 0.0, 0.0]], "test_radar"))
+    before = acc.get_points_local_frame_relative()[0].position
+
+    acc._on_extrinsics("rt/test_nav_sat_fix_late_extrinsics_tf",
+                       _make_transform_stamped("test_gnss", (0.0, 0.0, 1.0)))
+
+    after = acc.get_points_local_frame_relative()[0].position
+    assert isclose(after[2], before[2] - 1.0, abs_tol=1e-6) and isclose(
+        after[0], before[0], abs_tol=1e-6), f"expected the cloud 1 m lower: {before} -> {after}"
+    acc._on_nav_sat_fix(_make_nav_sat_fix_message(2.0))  # the yaw history restarts cleanly
+    acc._on_point_cloud(_make_pc2_message([[0.0, 0.0, 0.0, 0.0, 0.0, 0.0]], "test_radar"))
+    assert len(acc.get_points_local_frame_relative()) == 2, "no cloud placed after the change"
+
+
+test_nav_sat_fix_late_extrinsics_re_place_accumulated_clouds()
+
+
+def test_extrinsics_required_before_placing_a_radar_cloud():
+    """With extrinsics topics, a radar's clouds wait for its extrinsics, which then place them."""
+    clock = {"t": 0.0}
+    acc = _fake_clock_accumulator(clock, "test_extrinsics_required", localization_type=None,
+                                  localization_topic=None,
+                                  extrinsics_topics=["rt/test_extrinsics_required_tf"])
+    cloud = _make_pc2_message([[1.0, 0.0, 0.0, 0.0, 0.0, 0.0]], "test_radar")
+    acc._on_point_cloud(cloud)
+    assert _placed_x(acc) == [], "a cloud was placed before its radar's extrinsics"
+
+    acc._on_extrinsics("rt/test_extrinsics_required_tf",
+                       _make_transform_stamped("test_radar", (2.0, 0.0, 0.0)))
+    acc._on_point_cloud(cloud)
+    assert _placed_x(acc) == [3.0], f"expected the point 2 m ahead of x=1, got {_placed_x(acc)}"
+
+
+test_extrinsics_required_before_placing_a_radar_cloud()
+
+
+def test_no_localization_ego_relative_is_local():
+    """With no localization the ego never moves, so ego-relative points are the local ones."""
+    clock = {"t": 0.0}
+    acc = _fake_clock_accumulator(clock, "test_no_localization_ego", localization_type=None,
+                                  localization_topic=None)
+    acc._on_point_cloud(_make_pc2_message([[1.0, 2.0, 3.0, 0.0, 0.0, 0.0]], "test_radar"))
+
+    ego = [point.position for point in acc.get_points_ego_relative()]
+    local = [point.position for point in acc.get_points_local_frame_relative()]
+    assert len(ego) == 1 and list(ego[0]) == list(local[0]) == [1.0, 2.0, 3.0], f"{ego} {local}"
+
+
+test_no_localization_ego_relative_is_local()
+
+
+def test_odometry_timesync_edges_and_late_extrinsics():
+    """Under odometry timesync: odometry of another child frame is dropped; a cloud covered by the
+    one fix received so far is placed at it; late localization extrinsics re-place the retained
+    fixes, so a cloud bracketed by them is placed between the re-placed poses; and a cloud then
+    timing out, with the reset filter holding no estimate, is placed at the latest pose."""
+    clock = {"t": 0.0}
+    acc = _fake_clock_accumulator(clock, "test_odometry_timesync_edges",
+                                  timesync_max_delay_seconds=1.0,
+                                  localization_extrinsics_topic="rt/test_odometry_timesync_tf")
+    RigidTransform = provizio_dds.accumulation.RigidTransform
+    cloud_at = lambda header: _make_pc2_message(  # noqa: E731
+        [[0.0, 0.0, 0.0, 0.0, 0.0, 0.0]], "test_radar", header_stamp_s=header)
+
+    clock["t"] = 10.0
+    acc._on_odometry(_make_odometry_message(RigidTransform([99.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
+                                            child_frame_id="another_odometry_source",
+                                            header_stamp_s=10.0))
+    acc._on_odometry(_make_odometry_message(RigidTransform([0.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
+                                            header_stamp_s=10.0))
+    acc._on_point_cloud(cloud_at(9.95))
+    assert _placed_x(acc) == [0.0], f"expected the cloud at the only fix (x=0): {_placed_x(acc)}"
+
+    clock["t"] = 10.1
+    acc._on_odometry(_make_odometry_message(RigidTransform([1.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
+                                            header_stamp_s=10.1))
+    acc._on_extrinsics("rt/test_odometry_timesync_tf",
+                       _make_transform_stamped("provizio_radar_front_center", (2.0, 0.0, 0.0)))
+    acc._on_point_cloud(cloud_at(10.05))
+    placed = _placed_x(acc)
+    assert len(placed) == 2 and isclose(placed[0], -2.0, abs_tol=1e-6) and isclose(
+        placed[1], -1.5, abs_tol=1e-6), (
+        f"expected the first cloud re-placed to x=-2 and the bracketed one at x=-1.5: {placed}"
+    )
+
+    acc._on_point_cloud(cloud_at(10.5))  # beyond every fix, so held back...
+    clock["t"] = 12.0
+    acc._on_point_cloud(cloud_at(10.6))  # ...until a later cloud finds it timed out
+    placed = _placed_x(acc)
+    assert len(placed) == 3 and isclose(placed[2], -1.0, abs_tol=1e-6), (
+        f"expected the timed-out cloud at the latest pose (x=-1): {placed}"
+    )
+
+
+test_odometry_timesync_edges_and_late_extrinsics()
+
+
+def test_extrinsics_topic_given_as_a_string():
+    """A single extrinsics topic may be given as a str: it is subscribed as that one topic (not as
+    one topic per character), and extrinsics published on it place the radar's clouds."""
+    clock = {"t": 0.0}
+    topic = "rt/test_extrinsics_topic_as_a_string"
+    acc = _fake_clock_accumulator(clock, "test_extrinsics_as_a_string", localization_type=None,
+                                  localization_topic=None, extrinsics_topics=topic)
+    publisher = provizio_dds.Publisher(
+        provizio_dds.make_domain_participant(TEST_DOMAIN), topic,
+        provizio_dds.TransformStampedPubSubType,
+    )
+    timeout_sec = 15.0 * float(os.environ.get("PROVIZIO_DDS_TEST_TIMEOUT_SCALE", "1") or "1")
+    _wait_until_matched(publisher, timeout_sec=timeout_sec)
+    radar_extrinsics = provizio_dds.accumulation.RigidTransform([2.0, 0.0, 0.0], [0.0, 0.0, 0.0])
+    publish_extrinsics(publisher, radar_extrinsics, "test_radar")
+
+    cloud = _make_pc2_message([[1.0, 0.0, 0.0, 0.0, 0.0, 0.0]], "test_radar")
+    deadline = time.monotonic() + timeout_sec
+    while not _placed_x(acc) and time.monotonic() < deadline:
+        acc._on_point_cloud(cloud)  # dropped until the extrinsics have arrived
+        time.sleep(0.05)
+    assert _placed_x(acc) == [3.0], f"expected the point 2 m ahead of x=1: {_placed_x(acc)}"
+
+
+test_extrinsics_topic_given_as_a_string()
+
+
+def test_localization_filter_survives_non_finite_and_overflowing_fixes():
+    """An infinite fix is dropped like a NaN one, and fixes so large that the filter's own
+    arithmetic overflows reset it rather than leave it predicting NaN for the rest of the session:
+    the next ordinary fix starts it again. Mirrors the C++ localization_filter."""
+    RigidTransform = provizio_dds.accumulation.RigidTransform
+    localization_filter = provizio_dds.accumulation.LocalizationFilter()
+    localization_filter.update(0.0, RigidTransform([1.0, 0.0, 0.0], [0.0, 0.0, 0.0]))
+    localization_filter.update(0.1, RigidTransform([float("inf"), 0.0, 0.0], [0.0, 0.0, 0.0]))
+    assert _pose_x(localization_filter.predict(0.1)) == 1.0, "an infinite fix was not dropped"
+
+    for time_s, x in ((0.2, 1.5e308), (0.3, -1.5e308), (0.4, 1.5e308)):
+        localization_filter.update(time_s, RigidTransform([x, 0.0, 0.0], [0.0, 0.0, 0.0]))
+        predicted = _pose_x(localization_filter.predict(time_s))
+        assert not localization_filter.has_estimate() or isfinite(predicted), (
+            f"the filter predicts {predicted} after overflowing fixes"
+        )
+    localization_filter.update(1.0, RigidTransform([3.0, 0.0, 0.0], [0.0, 0.0, 0.0]))
+    recovered = _pose_x(localization_filter.predict(1.0))
+    assert localization_filter.has_estimate() and isfinite(recovered), (
+        f"an ordinary fix did not restart the filter: {recovered}"
+    )
+
+
+test_localization_filter_survives_non_finite_and_overflowing_fixes()
+
+
+def _malformed_odometry(header_stamp_s: float):
+    """An odometry message of the default child frame whose position is NaN."""
+    message = _make_odometry_message(
+        provizio_dds.accumulation.RigidTransform(), header_stamp_s=header_stamp_s
+    )
+    message.pose().pose().position().x(float("nan"))
+    return message
+
+
+def test_odometry_nan_fix_is_dropped_under_timesync():
+    """Under timesync, a malformed odometry fix is not taken as a fix: a buffered cloud is placed
+    between the good fixes bracketing it, and nothing raises on the way."""
+    clock = {"t": 0.0}
+    acc = _fake_clock_accumulator(clock, "test_odometry_nan_timesync",
+                                  timesync_max_delay_seconds=5.0)
+    RigidTransform = provizio_dds.accumulation.RigidTransform
+    clock["t"] = 10.0
+    acc._on_odometry(_make_odometry_message(RigidTransform([0.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
+                                            header_stamp_s=10.0))
+    acc._on_point_cloud(_make_pc2_message([[0.0, 0.0, 0.0, 0.0, 0.0, 0.0]], "test_radar",
+                                          header_stamp_s=10.05))
+    clock["t"] = 10.06
+    acc._on_odometry(_malformed_odometry(10.06))
+    clock["t"] = 10.1
+    acc._on_odometry(_make_odometry_message(RigidTransform([1.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
+                                            header_stamp_s=10.1))
+
+    placed = _placed_x(acc)
+    assert len(placed) == 1 and isclose(placed[0], 0.5, abs_tol=1e-6), (
+        f"expected the cloud between the good fixes (x=0.5): {placed}"
+    )
+
+
+test_odometry_nan_fix_is_dropped_under_timesync()
+
+
+def test_odometry_nan_fix_is_dropped_without_the_filter():
+    """Without the Kalman filter, a malformed odometry fix does not replace the latest pose: a
+    cloud received after it is placed at the last good one, not at NaN."""
+    clock = {"t": 0.0}
+    acc = _fake_clock_accumulator(clock, "test_odometry_nan_no_filter",
+                                  kalman_localization=False)
+    acc._on_odometry(_make_odometry_message(
+        provizio_dds.accumulation.RigidTransform([4.0, 0.0, 0.0], [0.0, 0.0, 0.0])))
+    acc._on_odometry(_malformed_odometry(0.0))
+    acc._on_point_cloud(_make_pc2_message([[0.0, 0.0, 0.0, 0.0, 0.0, 0.0]], "test_radar"))
+
+    assert _placed_x(acc) == [4.0], f"expected the cloud at the last good pose: {_placed_x(acc)}"
+
+
+test_odometry_nan_fix_is_dropped_without_the_filter()

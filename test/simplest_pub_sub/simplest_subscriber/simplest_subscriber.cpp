@@ -32,7 +32,7 @@ int main()
     std::cout << "simplest_subscriber: Waiting for messages..." << '\n';
     const auto subscriber = provizio::dds::make_subscriber<std_msgs::msg::StringPubSubType>(
         provizio::dds::make_domain_participant(), topic_name, [&](const std_msgs::msg::String &message) {
-            const std::lock_guard<std::mutex> lock{mutex};
+            const std::scoped_lock lock{mutex};
             string = message.data();
             condition_variable.notify_one();
         });

@@ -39,13 +39,13 @@ int main()
             (void)publisher;
             if (matched)
             {
-                const std::lock_guard<std::mutex> lock{mutex};
+                const std::scoped_lock lock{mutex};
                 was_matched = true;
                 condition_variable.notify_one();
             }
             else
             {
-                const std::lock_guard<std::mutex> lock{mutex};
+                const std::scoped_lock lock{mutex};
                 unmatched = true;
                 condition_variable.notify_one();
             }

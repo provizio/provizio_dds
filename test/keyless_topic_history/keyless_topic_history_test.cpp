@@ -225,7 +225,7 @@ namespace
                 gate.wait(lock, [this] { return open; });
             }
 
-            const std::lock_guard<std::mutex> lock{mutex};
+            const std::scoped_lock lock{mutex};
             labels.insert(data.header().frame_id());
             delivered.notify_all();
         }
@@ -236,7 +236,7 @@ namespace
         void open_gate()
         {
             {
-                const std::lock_guard<std::mutex> lock{mutex};
+                const std::scoped_lock lock{mutex};
                 open = true;
             }
             gate.notify_all();
@@ -263,7 +263,7 @@ namespace
          */
         std::set<std::string> received_labels()
         {
-            const std::lock_guard<std::mutex> lock{mutex};
+            const std::scoped_lock lock{mutex};
             return labels;
         }
 

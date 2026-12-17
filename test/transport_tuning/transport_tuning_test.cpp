@@ -56,7 +56,7 @@
 
 #include "detail/test_domain.h"
 
-#if defined(__linux__)
+#ifdef __linux__
 #include <arpa/inet.h>
 #endif
 
@@ -65,7 +65,7 @@
 // transitively on Linux is exactly what let the uses below compile there and nowhere else.
 // Windows spells the function _getpid() in <process.h>, the unprefixed name being
 // deprecated there.
-#if defined(_WIN32)
+#ifdef _WIN32
 #include <process.h>
 #else
 #include <unistd.h>
@@ -88,7 +88,7 @@ namespace
     /// on Windows (MachineGuid) and macOS (platform UUID). Without one it judges "same host" by GUID bytes alone.
     bool machine_id_is_readable()
     {
-#if defined(__linux__)
+#ifdef __linux__
         // /etc/machine-id holds the 128-bit id as 32 hexadecimal characters.
         constexpr std::size_t k_machine_id_length = 32;
         std::ifstream file{"/etc/machine-id"};
@@ -102,7 +102,7 @@ namespace
     /// @brief This process' id, spelled the way the platform spells it.
     int current_process_id() noexcept
     {
-#if defined(_WIN32)
+#ifdef _WIN32
         return _getpid();
 #else
         return static_cast<int>(::getpid());
@@ -136,7 +136,7 @@ namespace
 
     void set_env(const char *name, const char *value)
     {
-#if defined(_WIN32)
+#ifdef _WIN32
         _putenv_s(name, value);
 #else
         // NOLINTNEXTLINE: POSIX env API
@@ -146,7 +146,7 @@ namespace
 
     void unset_env(const char *name)
     {
-#if defined(_WIN32)
+#ifdef _WIN32
         _putenv_s(name, "");
 #else
         // NOLINTNEXTLINE: POSIX env API
@@ -258,7 +258,7 @@ namespace
                 if (level == provizio::dds::log_level::warning &&
                     message.find("PROVIZIO_DDS_LOCALHOST_ONLY") != std::string_view::npos)
                 {
-                    const std::lock_guard<std::mutex> lock{warnings_mutex};
+                    const std::scoped_lock lock{warnings_mutex};
                     warnings.emplace_back(message);
                 }
             });
@@ -293,7 +293,7 @@ namespace
 
         provizio::dds::set_log_callback(std::move(previous));
         {
-            const std::lock_guard<std::mutex> lock{warnings_mutex};
+            const std::scoped_lock lock{warnings_mutex};
             // An unrecognised value is reported once however many participants ask, and nothing else is.
             passed &= EXPECT(warnings.size() == (expect_warning ? 1U : 0U));
         }
@@ -511,21 +511,21 @@ namespace
             [&warnings, &warnings_mutex](const provizio::dds::log_level level, const std::string_view message) {
                 if (level == provizio::dds::log_level::warning)
                 {
-                    const std::lock_guard<std::mutex> lock{warnings_mutex};
+                    const std::scoped_lock lock{warnings_mutex};
                     warnings.emplace_back(message);
                 }
             });
 
         const auto warned_for = [&warnings, &warnings_mutex](const provizio::dds::DomainId_t domain) {
             {
-                const std::lock_guard<std::mutex> lock{warnings_mutex};
+                const std::scoped_lock lock{warnings_mutex};
                 warnings.clear();
             }
             {
                 const auto participant =
                     provizio::dds::make_domain_participant(domain, provizio::dds::network_recovery_mode::off);
             }
-            const std::lock_guard<std::mutex> lock{warnings_mutex};
+            const std::scoped_lock lock{warnings_mutex};
             const std::string expected_prefix = "DDS domain " + std::to_string(domain) + " maps to UDP ports ";
             return std::any_of(warnings.begin(), warnings.end(), [&expected_prefix](const std::string &message) {
                 return message.rfind(expected_prefix, 0) == 0 &&
@@ -575,7 +575,7 @@ namespace
             return 0;
         }
         const auto last_domain_below_dynamic_ports =
-            static_cast<provizio::dds::DomainId_t>((range_start - rtps_port_base) / rtps_domain_gain - 1);
+            static_cast<provizio::dds::DomainId_t>(((range_start - rtps_port_base) / rtps_domain_gain) - 1);
 #endif
         const bool quiet_on_default = !warned_for(k_domain);
         const bool quiet_on_last_safe = !warned_for(last_domain_below_dynamic_ports);
@@ -586,8 +586,7 @@ namespace
         // 32768-50000, or 60000-65535, domain 200 correctly does not warn and the assertion
         // failed on correct behaviour.
         const auto mid_range_domain = static_cast<provizio::dds::DomainId_t>(
-            last_domain_below_dynamic_ports + 1 +
-            (static_cast<std::uint32_t>(range_end - range_start) / rtps_domain_gain) / 2);
+            last_domain_below_dynamic_ports + 1 + (((range_end - range_start) / rtps_domain_gain) / 2));
         const bool warns_high = warned_for(mid_range_domain);
 
         // The OTHER edge, and the one nothing covered: the range has a TOP. Linux's default
@@ -597,10 +596,10 @@ namespace
         // tuned it that way): there is no such domain to test, and 200 above already covers
         // the in-range case there.
         const auto first_domain_above_dynamic_ports =
-            static_cast<provizio::dds::DomainId_t>((range_end - rtps_port_base) / rtps_domain_gain + 1);
+            static_cast<provizio::dds::DomainId_t>(((range_end - rtps_port_base) / rtps_domain_gain) + 1);
         const bool range_has_a_top =
             range_end < highest_port &&
-            rtps_port_base + rtps_domain_gain * (static_cast<std::uint32_t>(first_domain_above_dynamic_ports) + 1) -
+            rtps_port_base + (rtps_domain_gain * (static_cast<std::uint32_t>(first_domain_above_dynamic_ports) + 1)) -
                     1 <=
                 highest_port;
         const bool quiet_above_range = !range_has_a_top || !warned_for(first_domain_above_dynamic_ports);
@@ -636,7 +635,7 @@ namespace
             [&warnings, &warnings_mutex](const provizio::dds::log_level level, const std::string_view message) {
                 if (level == provizio::dds::log_level::warning)
                 {
-                    const std::lock_guard<std::mutex> lock{warnings_mutex};
+                    const std::scoped_lock lock{warnings_mutex};
                     warnings.emplace_back(message);
                 }
             });
@@ -662,7 +661,7 @@ namespace
 
         bool warned = false;
         {
-            const std::lock_guard<std::mutex> lock{warnings_mutex};
+            const std::scoped_lock lock{warnings_mutex};
             for (const auto &message : warnings)
             {
                 warned = warned || (message.find("transport=localhost_only") != std::string::npos &&
@@ -695,7 +694,7 @@ namespace
             [&warnings, &warnings_mutex](const provizio::dds::log_level level, const std::string_view message) {
                 if (level == provizio::dds::log_level::warning)
                 {
-                    const std::lock_guard<std::mutex> lock{warnings_mutex};
+                    const std::scoped_lock lock{warnings_mutex};
                     warnings.emplace_back(message);
                 }
             });
@@ -704,7 +703,7 @@ namespace
         // process-global and pinned by the first participant, C++ reads it per participant
         // inside setup_transports.
         const auto warned_about_the_mode = [&warnings, &warnings_mutex]() {
-            const std::lock_guard<std::mutex> lock{warnings_mutex};
+            const std::scoped_lock lock{warnings_mutex};
             return std::any_of(warnings.begin(), warnings.end(), [](const std::string &message) {
                 return message.find("transport=udp_only") != std::string::npos;
             });
@@ -715,7 +714,7 @@ namespace
         // all -- which is precisely how the wrong-case phase first passed against the very
         // bug it was written for.
         const auto clear_warnings = [&warnings, &warnings_mutex]() {
-            const std::lock_guard<std::mutex> lock{warnings_mutex};
+            const std::scoped_lock lock{warnings_mutex};
             warnings.clear();
         };
 
@@ -803,7 +802,7 @@ namespace
             [&warnings, &warnings_mutex](const provizio::dds::log_level level, const std::string_view message) {
                 if (level == provizio::dds::log_level::warning)
                 {
-                    const std::lock_guard<std::mutex> lock{warnings_mutex};
+                    const std::scoped_lock lock{warnings_mutex};
                     warnings.emplace_back(message);
                 }
             });
@@ -825,7 +824,7 @@ namespace
 
         bool warned_about_discovery = false;
         {
-            const std::lock_guard<std::mutex> lock{warnings_mutex};
+            const std::scoped_lock lock{warnings_mutex};
             for (const auto &message : warnings)
             {
                 if (message.find("transport=localhost_only") != std::string::npos &&
@@ -859,7 +858,7 @@ namespace
             [&warnings, &warnings_mutex](const provizio::dds::log_level level, const std::string_view message) {
                 if (level == provizio::dds::log_level::warning)
                 {
-                    const std::lock_guard<std::mutex> lock{warnings_mutex};
+                    const std::scoped_lock lock{warnings_mutex};
                     warnings.emplace_back(message);
                 }
             });
@@ -905,7 +904,7 @@ namespace
         };
 
         const auto warned_about_the_mode = [&warnings, &warnings_mutex]() {
-            const std::lock_guard<std::mutex> lock{warnings_mutex};
+            const std::scoped_lock lock{warnings_mutex};
             return std::any_of(warnings.begin(), warnings.end(), [](const std::string &message) {
                 return message.find("transport=localhost_only") != std::string::npos;
             });
@@ -915,7 +914,7 @@ namespace
         // so without this a later phase would inherit an earlier phase's verdict and every
         // "silent" assertion after the first warning would be unfalsifiable.
         const auto clear_warnings = [&warnings, &warnings_mutex]() {
-            const std::lock_guard<std::mutex> lock{warnings_mutex};
+            const std::scoped_lock lock{warnings_mutex};
             warnings.clear();
         };
 
@@ -1004,7 +1003,7 @@ namespace
     // a caller can tell "nothing bound off loopback" from "could not look".
     std::optional<std::vector<std::string>> own_udp_local_addresses()
     {
-#if !defined(__linux__)
+#ifndef __linux__
         return std::nullopt;
 #else
         std::vector<std::string> addresses;
